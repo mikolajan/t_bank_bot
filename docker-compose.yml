@@ -9,3 +9,18 @@ services:
     restart: always
     tty: true
     stdin_open: true
+
+  test:
+    build: .
+    profiles:
+      - test
+    volumes:
+      - .:/app
+      - /app/generated
+    environment:
+      - RM_BASE_LOTS=1
+      - RM_TAKE_PROFIT_PCT=0.45
+      - RM_REVERSE_STEP_PCT=0.20
+      - RM_MAX_LOTS=16
+      - RM_INITIAL_DIRECTION=long
+    command: bundle exec rspec --format documentation

@@ -12,8 +12,8 @@ module Tinkoff
                 end
 
                 def get_operations(account_id:, from_time:, to_time:)
-                  from_ts = V1::Timestamp.new(seconds: from_time.to_i)
-                  to_ts   = V1::Timestamp.new(seconds: to_time.to_i)
+                  from_ts = Google::Protobuf::Timestamp.new(seconds: from_time.to_i)
+                  to_ts   = Google::Protobuf::Timestamp.new(seconds: to_time.to_i)
 
                   request = build_request(:OperationsRequest, account_id: account_id,
                     from: from_ts, to: to_ts, state: :OPERATION_STATE_EXECUTED

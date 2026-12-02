@@ -1,7 +1,7 @@
 module Strategies
   class Base
     class << self
-      def call(channel) = new(channel).call
+      def call(channel) = new(channel).tap(&:call)
       def strategies = @strategies ||= []
       def title = @name ||= t("#{self.to_s.gsub('::', '.').gsub(/([^.])([A-Z])/, '\1_\2').downcase}.title")
 

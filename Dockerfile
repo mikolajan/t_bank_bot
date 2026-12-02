@@ -15,10 +15,10 @@ RUN apt-get update -qq && apt-get install -y \
 
 WORKDIR /app
 
-COPY Gemfile ./
+COPY Gemfile* ./
 RUN bundle install
 
-RUN git clone https://github.com/RussianInvestments/investAPI /tmp/investAPI && \
+RUN git clone --depth 1 https://github.com/RussianInvestments/investAPI /tmp/investAPI && \
     mkdir -p /app/contracts && \
     cp -r /tmp/investAPI/src/docs/contracts/* /app/contracts/ && \
     rm -rf /tmp/investAPI

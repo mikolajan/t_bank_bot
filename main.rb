@@ -29,8 +29,7 @@ begin
   channel = Services::GrpcChannel.new
 
   strategy = Services::StrategySetup.call.strategy
-  ACTIVE_STRATEGIES << strategy
-  strategy.call(channel)
+  ACTIVE_STRATEGIES << strategy.call(channel)
 rescue => e
   Log.error t('.init_strategies_error', message: e.message)
   Log.error e.backtrace.join("\n")
@@ -41,8 +40,8 @@ begin
   Brokers::Registry.wait_all
 rescue Interrupt
   Log.warn t('.signal_trap.received')
+  ACTIVE_STRATEGIES.each { |strategy| strategy.stop }
   Brokers::Registry.stop_all
-  ACTIVE_STRATEGIES.each { |strategy| strategy.stop_threads }
   Log.info t('.signal_trap.bot_stopped')
   exit(0)
 end

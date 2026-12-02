@@ -1,0 +1,58 @@
+RSpec.describe Tinkoff::Public::Invest::Api::Contract::V1::Client::OperationsService do
+  let(:v1)      { Tinkoff::Public::Invest::Api::Contract::V1 }
+  let(:channel) { double('GrpcChannel', endpoint: 'localhost:443', credentials: :this_channel_is_insecure, metadata: { 'authorization' => 'Bearer token' }) }
+  let(:stub)    { instance_double(v1::OperationsService::Stub) }
+
+  subject(:service) { described_class.new(channel) }
+
+  before do
+    allow(v1::OperationsService::Stub).to receive(:new).and_return(stub)
+  end
+
+  describe '#get_positions' do
+    it 'sends a request with account_id and returns a list of securities' do
+      security = v1::PositionsSecurities.new(instrument_uid: 'uid-sber', balance: 10)
+      response = v1::PositionsResponse.new(securities: [security])
+
+      expect(stub).to receive(:get_positions) do |request, metadata:|
+        expect(request).to be_a(v1::PositionsRequest)
+        expect(request.account_id).to eq('acc-123')
+        expect(metadata).to eq(channel.metadata)
+        response
+      end
+
+      result = service.get_positions(account_id: 'acc-123')
+      expect(result).to contain_exactly(security)
+    end
+  end
+
+  describe '#get_operations' do
+    it 'builds OperationsRequest with valid Google::Protobuf::Timestamp' do
+      from_time = Time.new(2026, 12, 1, 10, 0, 0, '+03:00')
+      to_time   = Time.new(2026, 12, 2, 10, 0, 0, '+03:00')
+
+      operation = v1::Operation.new(instrument_uid: 'uid-sber', state: :OPERATION_STATE_EXECUTED)
+      response  = v1::OperationsResponse.new(operations: [operation])
+
+      expect(stub).to receive(:get_operations) do |request, metadata:|
+        expect(request).to be_a(v1::OperationsRequest)
+        expect(request.account_id).to eq('acc-123')
+        expect(request.state).to eq(:OPERATION_STATE_EXECUTED)
+        expect(request.from).to be_a(Google::Protobuf::Timestamp)
+        expect(request.from.seconds).to eq(from_time.to_i)
+        expect(request.to).to be_a(Google::Protobuf::Timestamp)
+        expect(request.to.seconds).to eq(to_time.to_i)
+        expect(metadata).to eq(channel.metadata)
+        response
+      end
+
+      result = service.get_operations(
+        account_id: 'acc-123',
+        from_time: from_time,
+        to_time: to_time
+      )
+
+      expect(result).to contain_exactly(operation)
+    end
+  end
+end
