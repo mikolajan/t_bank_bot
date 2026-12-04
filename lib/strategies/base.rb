@@ -1,42 +1,59 @@
 module Strategies
   class Base
+    TinkoffClient = Tinkoff::Public::Invest::Api::Contract::V1::Client
+
     class << self
       def call(channel) = new(channel).tap(&:call)
-      def strategies = @strategies ||= []
-      def title = @name ||= t("#{self.to_s.gsub('::', '.').gsub(/([^.])([A-Z])/, '\1_\2').downcase}.title")
 
       def inherited(subclass)
         super
         strategies << subclass
       end
+
+      def strategies = @strategies ||= []
+
+      def title
+        key = name.gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2')
+                  .gsub(/([a-z\d])([A-Z])/, '\1_\2')
+                  .downcase
+                  .gsub('::', '.')
+        I18n.t("#{key}.title")
+      end
     end
+
+    def title = self.class.title
 
     def initialize(channel)
       @channel = channel
-      @subscribed_brokers = []
+      @subscriptions = []
     end
 
     def call
       init_services
-      init_grpc_services
       start
     end
 
-    def subscribe_to(broker_class, key)
-      broker = Brokers::Registry.subscribe(broker_class:, key:, channel: @channel, strategy: self)
-      @subscribed_brokers << { broker_class: broker_class, key: key } if broker
-    end
-
     def stop
-      @subscribed_brokers.each do |sub|
-        Brokers::Registry.unsubscribe(broker_class: sub[:broker_class], key: sub[:key], strategy: self)
-      end
+      @subscriptions.each { |broker_class, key| Brokers::Registry.unsubscribe(broker_class, key, self) }
+      @subscriptions.clear
     end
 
-    private
+    protected
+
+    def users_service       = @users_service       ||= TinkoffClient::UsersService.new(@channel)
+    def instruments_service = @instruments_service ||= TinkoffClient::InstrumentsService.new(@channel)
+    def orders_service      = @orders_service      ||= TinkoffClient::OrdersService.new(@channel)
+    def operations_service  = @operations_service  ||= TinkoffClient::OperationsService.new(@channel)
 
     def init_services; end
-    def init_grpc_services; end
-    def start; end
+
+    def start
+      raise NotImplementedError, "#{self.class} must implement #start"
+    end
+
+    def subscribe_to(broker_class, key)
+      @subscriptions << [broker_class, key]
+      Brokers::Registry.subscribe(broker_class, key, self)
+    end
   end
 end

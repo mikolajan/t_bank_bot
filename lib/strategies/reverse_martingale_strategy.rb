@@ -1,7 +1,5 @@
 module Strategies
   class ReverseMartingaleStrategy < Base
-    OrdersClient = Tinkoff::Public::Invest::Api::Contract::V1::Client
-
     def initialize(channel)
       super
       @lock = Mutex.new
@@ -26,10 +24,10 @@ module Strategies
       end
 
       sync_account_state! if need_resync
-    rescue OrdersClient::OrdersService::OrderRejectedError => e
+    rescue TinkoffClient::OrdersService::OrderRejectedError => e
       handle_rejection(e)
     rescue => e
-      Log.error "Ошибка обработки цены в #{self.class.title}: #{e.message}"
+      Log.error "Ошибка обработки цены в #{title}: #{e.message}"
       Log.error e.backtrace.first(5).join("\n")
     end
 
@@ -44,42 +42,39 @@ module Strategies
 
     private
 
-    def init_grpc_services
-      @users_service       = OrdersClient::UsersService.new(@channel)
-      @instruments_service = OrdersClient::InstrumentsService.new(@channel)
-      @orders_service      = OrdersClient::OrdersService.new(@channel)
-      @operations_service  = OrdersClient::OperationsService.new(@channel)
-    end
-
     def init_services
-      @account    = Services::AccountSetup.call(@users_service).account
-      @instrument = Services::InstrumentSetup.call(@instruments_service).instrument
+      @account    = Services::AccountSetup.call(users_service).account
+      @instrument = Services::InstrumentSetup.call(instruments_service).instrument
 
       @engine          = ReverseMartingale::Engine.new(lot_size: @instrument.lot)
-      @order_processor = ReverseMartingale::OrderProcessor.new(
-        orders_service: @orders_service,
+      @order_processor = Services::OrderProcessor.new(
+        orders_service: orders_service,
         account_id: @account.id,
         instrument: @instrument
       )
-      @synchronizer = ReverseMartingale::AccountSynchronizer.new(
-        operations_service: @operations_service,
+      @synchronizer = Services::AccountSynchronizer.new(
+        operations_service: operations_service,
         account_id: @account.id,
         instrument: @instrument
       )
     end
 
     def start
-      Log.info "Запуск стратегии #{self.class.title} по инструменту #{@instrument.ticker} [UID: #{@instrument.uid}]"
+      Log.info "Запуск стратегии #{title} по инструменту #{@instrument.ticker} [UID: #{@instrument.uid}]"
 
       sync_account_state!
 
-      # Сначала подписываемся на стрим сделок, затем на котировки
       subscribe_to(Brokers::OrdersStreamBroker, @account.id)
       subscribe_to(Brokers::MarketDataStreamBroker, @instrument.uid)
     end
 
     def sync_account_state!
-      signed_lots, last_price = @synchronizer.fetch_current_state
+      signed_lots, last_price = Services::AccountSynchronizer.call(
+        operations_service: operations_service,
+        account_id: @account.id,
+        instrument: @instrument
+      )
+
       @lock.synchronize do
         @engine.sync_state(signed_lots: signed_lots, price: last_price)
       end

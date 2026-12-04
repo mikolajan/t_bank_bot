@@ -8,20 +8,20 @@ Dir.glob(File.join(generated_path, '*_pb.rb')).each do |file|
   require File.basename(file, '.rb')
 end
 
-# 2. Заглушаем глобальный Log, чтобы не засорять вывод тестов
-Log = Logger.new(File::NULL) unless defined?(Log)
-
-# 3. Загружаем расширения Tinkoff (OrdersService, OperationsService и др.)
+# 2. Загружаем расширения Tinkoff
 tinkoff_extensions_path = File.expand_path('../lib/tinkoff', __dir__)
 Dir.glob(File.join(tinkoff_extensions_path, '**/*.rb')).each { |f| require f }
 
-# 4. Настраиваем автозагрузчик Zeitwerk для lib/
+# 3. Настраиваем автозагрузчик Zeitwerk для lib/
 loader = Zeitwerk::Loader.new
 loader.push_dir(File.expand_path('../lib', __dir__))
 loader.ignore(tinkoff_extensions_path)
 loader.setup
 
+# 4. Инициализируем глобальные константы
+Log = Logger.new(File::NULL) unless defined?(Log)
 Object.include(Support::I18nContext)
+Prompt = Support::Prompt.prompt unless defined?(Prompt)
 
 RSpec.configure do |config|
   config.expect_with :rspec do |expectations|

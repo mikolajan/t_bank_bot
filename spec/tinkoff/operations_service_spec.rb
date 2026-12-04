@@ -55,4 +55,39 @@ RSpec.describe Tinkoff::Public::Invest::Api::Contract::V1::Client::OperationsSer
       expect(result).to contain_exactly(operation)
     end
   end
+
+  describe '#get_operations_by_cursor' do
+    it 'builds GetOperationsByCursorRequest with instrument_id, trade types, and limit' do
+      from_time = Time.new(2026, 12, 1, 10, 0, 0, '+03:00')
+      to_time   = Time.new(2026, 12, 2, 10, 0, 0, '+03:00')
+
+      item     = v1::OperationItem.new(instrument_uid: 'uid-sber', state: :OPERATION_STATE_EXECUTED)
+      response = v1::GetOperationsByCursorResponse.new(items: [item])
+
+      expect(stub).to receive(:get_operations_by_cursor) do |request, metadata:|
+        expect(request).to be_a(v1::GetOperationsByCursorRequest)
+        expect(request.account_id).to eq('acc-123')
+        expect(request.instrument_id).to eq('uid-sber')
+        expect(request.state).to eq(:OPERATION_STATE_EXECUTED)
+        expect(request.operation_types).to contain_exactly(:OPERATION_TYPE_BUY, :OPERATION_TYPE_SELL)
+        expect(request.limit).to eq(5)
+        expect(request.from).to be_a(Google::Protobuf::Timestamp)
+        expect(request.from.seconds).to eq(from_time.to_i)
+        expect(request.to).to be_a(Google::Protobuf::Timestamp)
+        expect(request.to.seconds).to eq(to_time.to_i)
+        expect(metadata).to eq(channel.metadata)
+        response
+      end
+
+      result = service.get_operations_by_cursor(
+        account_id: 'acc-123',
+        instrument_id: 'uid-sber',
+        from_time: from_time,
+        to_time: to_time,
+        limit: 5
+      )
+
+      expect(result).to contain_exactly(item)
+    end
+  end
 end
