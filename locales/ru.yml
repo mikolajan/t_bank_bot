@@ -6,6 +6,9 @@ ru:
       starting: Запуск стрима маркет-даты для ключа [%{key}]
       stopped: Стрим маркет-даты для ключа [%{key}] остановлен
       retrying: Повторное подключение стрима маркет-даты для ключа [%{key}] через %{delay} секунд
+    orders_stream_broker:
+      starting: "Запуск стрима сделок для счета [%{key}]"
+      stopped: "Стрим сделок для счета [%{key}] остановлен"
     registry:
       subscribed: Registry. Стратегия [%{strategy_name}] успешно подписалась на брокер [%{broker_class}] Инструмент [%{key}]
       unsubscribed: Registry. Стратегия [%{strategy_name}] отписалась от брокера [%{broker_class}] Инструмент [%{key}]
@@ -26,7 +29,7 @@ ru:
     account_setup:
       account_found: "Аккаунт найден. Имя: %{name}, Статус: %{status}"
       account_id_checking: Проверяем аккаунт из настроек ID %{account_id}
-      account_id_not_set_tip: "Совет: Чтобы бот не спрашивал это каждый раз, добавьте в .env: T_INVEST_ACCOUNT_ID=%{account_id}"
+      account_id_not_set_tip: "Совет: Чтобы бот не спрашивал это каждый раз, добавьте для вышей стратегии в .env: ACCOUNT_ID=%{account_id}"
       account_id_not_set: ID аккаунта не задан в .env. Запрашиваем список доступных счетов
       account_not_found: Аккаунт с ID %{account_id} не найден в вашем профиле Т Банка. Проверьте настройки
       account_selected: Успешно выбран счет ID %{account_id}
@@ -37,8 +40,8 @@ ru:
       instrument_found: "Инструмент успешно загружен из .env: %{name} [%{ticker}]"
       instrument_not_found: "Инструмент с UID '%{instrument_uid}' не найден в T-Invest API!"
       instrument_selected: "Инструмент успешно выбран вручную: %{name} [%{ticker}]"
-      instrument_uid_checking: "Проверка T_INVEST_INSTRUMENT_UID: %{instrument_uid}"
-      instrument_uid_not_set_tip: "Совет: Чтобы не выбирать каждый раз, добавьте в .env: T_INVEST_INSTRUMENT_UID=%{instrument_uid}"
+      instrument_uid_checking: "Проверка INSTRUMENT_UID: %{instrument_uid}"
+      instrument_uid_not_set_tip: "Совет: Чтобы не выбирать каждый раз, добавьте для вышей стратегии в .env: INSTRUMENT_UID=%{instrument_uid}"
       nothing_found: Ничего не найдено по запросу '%{query}'. Попробуйте еще раз
       select_prompt: Выберите инструмент из списка
     strategy_setup:

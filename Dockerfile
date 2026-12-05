@@ -8,10 +8,10 @@ RUN apt-get update -qq && apt-get install -y \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# RUN mkdir -p /usr/local/share/ca-certificates/
-# COPY ./certs /usr/local/share/ca-certificates/
-# RUN chmod 644 /usr/local/share/ca-certificates/* && \
-#     update-ca-certificates
+RUN mkdir -p /usr/local/share/ca-certificates/
+COPY ./certs /usr/local/share/ca-certificates/
+RUN chmod 644 /usr/local/share/ca-certificates/* && \
+    update-ca-certificates
 
 WORKDIR /app
 

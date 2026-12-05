@@ -5,7 +5,7 @@ module Services
 
     attr_reader :instrument
 
-    def self.call(instruments_service, instrument_uid: ENV['T_INVEST_INSTRUMENT_UID'])
+    def self.call(instruments_service, instrument_uid: nil)
       new(instruments_service, instrument_uid: instrument_uid).call
     end
 

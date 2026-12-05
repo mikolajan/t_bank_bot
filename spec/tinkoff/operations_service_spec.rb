@@ -90,4 +90,22 @@ RSpec.describe Tinkoff::Public::Invest::Api::Contract::V1::Client::OperationsSer
       expect(result).to contain_exactly(item)
     end
   end
+
+  describe '#get_portfolio' do
+    it 'sends PortfolioRequest with account_id and currency and returns PortfolioResponse' do
+      total    = v1::MoneyValue.new(currency: 'rub', units: 5000, nano: 0)
+      response = v1::PortfolioResponse.new(total_amount_portfolio: total)
+
+      expect(stub).to receive(:get_portfolio) do |request, metadata:|
+        expect(request).to be_a(v1::PortfolioRequest)
+        expect(request.account_id).to eq('acc-123')
+        expect(request.currency).to eq(:RUB)
+        expect(metadata).to eq(channel.metadata)
+        response
+      end
+
+      result = service.get_portfolio(account_id: 'acc-123')
+      expect(result.total_amount_portfolio.units).to eq(5000)
+    end
+  end
 end

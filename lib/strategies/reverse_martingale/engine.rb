@@ -1,44 +1,73 @@
 module Strategies
   module ReverseMartingale
     class Engine
-      BASE_LOTS         = Integer(ENV.fetch('RM_BASE_LOTS', 1))
-      TAKE_PROFIT_RATIO = Float(ENV.fetch('RM_TAKE_PROFIT_PCT', 0.45)) / 100.0
-      REVERSE_RATIO     = Float(ENV.fetch('RM_REVERSE_STEP_PCT', 0.20)) / 100.0
-      MAX_LOTS          = Integer(ENV.fetch('RM_MAX_LOTS', 16))
-      INITIAL_DIRECTION = ENV.fetch('RM_INITIAL_DIRECTION', 'long').strip.downcase.to_sym
       ORDER_TIMEOUT_SEC = 10
 
-      def initialize(lot_size:)
-        @lot_size       = [lot_size.to_i, 1].max
-        @status         = :ready # :ready, :waiting, :cooldown
-        @direction      = nil    # :long, :short или nil
-        @lots           = 0
-        @entry_price    = nil
-        @cooldown_until = nil
+      def initialize(
+        lot_size:,
+        base_lots: 1,
+        take_profit_pct: 0.45,
+        reverse_step_pct: 0.20,
+        max_lots: 16,
+        max_cycles: 0,
+        initial_direction: :long
+      )
+        @lot_size          = [lot_size.to_i, 1].max
+        @base_lots         = base_lots.to_i
+        @take_profit_ratio = take_profit_pct.to_f / 100.0
+        @reverse_ratio     = reverse_step_pct.to_f / 100.0
+        @max_lots          = max_lots.to_i
+        @max_cycles        = max_cycles.to_i
+        @initial_sign      = initial_direction.to_s.strip.downcase == 'short' ? -1 : 1
+
+        @status           = :ready # :ready, :waiting, :cooldown, :stopped
+        @lots             = 0      # > 0 LONG, < 0 SHORT, 0 FLAT
+        @entry_price      = nil
+        @cooldown_until   = nil
+        @completed_cycles = 0
         reset_pending!
       end
 
-      # Загрузка состояния из AccountSynchronizer при старте или после сбоя
+      def summary
+        cycles_label = @max_cycles.positive? ? @max_cycles : '∞'
+        dir_label    = @initial_sign.positive? ? 'LONG' : 'SHORT'
+
+        format(
+          'база: %d лот(ов) | тейк: +%.2f%% | переворот: -%.2f%% | макс. лотов: %d | циклов: %s | старт: %s',
+          @base_lots,
+          @take_profit_ratio * 100,
+          @reverse_ratio * 100,
+          @max_lots,
+          cycles_label,
+          dir_label
+        )
+      end
+
       def sync_state(signed_lots:, price:)
-        if signed_lots.zero?
-          @direction   = nil
-          @lots        = 0
-          @entry_price = nil
-        else
-          @direction   = signed_lots.positive? ? :long : :short
-          @lots        = signed_lots.abs
-          @entry_price = price.to_f
-        end
+        @lots        = signed_lots.to_i
+        @entry_price = @lots.zero? ? nil : price.to_f
         reset_pending!
         @status = :ready
+
+        if @lots.zero?
+          Log.info '[SYNC] Позиция на счете отсутствует (FLAT). Статус: READY'
+        else
+          Log.info "[SYNC] Синхронизировано со счетом: #{position_label(@lots)} по цене #{@entry_price.round(4)}. Статус: READY"
+        end
       end
 
-      # Проверка, не завис ли ордер в статусе :waiting слишком долго
       def timed_out?
         @status == :waiting && @order_sent_at && (Time.now - @order_sent_at) > ORDER_TIMEOUT_SEC
       end
 
-      # 1. Реакция на новый тик цены
+      def stopped?
+        @status == :stopped
+      end
+
+      def flat?
+        @lots.zero?
+      end
+
       def on_price(price)
         return nil if price.nil? || price <= 0
 
@@ -52,62 +81,63 @@ module Strategies
         # Первый вход по рынку
         if flat?
           return prepare_order(
-            side: direction_to_side(INITIAL_DIRECTION),
-            quantity: BASE_LOTS,
-            target_direction: INITIAL_DIRECTION,
-            target_lots: BASE_LOTS,
+            target_lots: @initial_sign * @base_lots,
+            cycle_finished: false,
             reason: 'Первый вход по рынку'
           )
         end
 
-        pnl_ratio = calculate_pnl_ratio(price)
+        pnl_ratio     = calculate_pnl_ratio(price)
+        opposite_sign = @lots.positive? ? -1 : 1
 
-        # Тейк-профит (+0.45%): переворот в противоположную сторону базовым лотом (1)
-        if pnl_ratio >= TAKE_PROFIT_RATIO
-          new_dir = opposite_direction
-          return prepare_order(
-            side: direction_to_side(new_dir),
-            quantity: @lots + BASE_LOTS,
-            target_direction: new_dir,
-            target_lots: BASE_LOTS,
-            reason: "Тейк-профит (+#{(pnl_ratio * 100).round(3)}%): разворот в #{new_dir.upcase} #{BASE_LOTS} лот"
-          )
-        end
+        # Тейк-профит
+        if pnl_ratio >= @take_profit_ratio
+          last_cycle = @max_cycles.positive? && (@completed_cycles + 1 >= @max_cycles)
 
-        # Стоп-переворот (-0.20%): разворот с удвоением объема
-        if pnl_ratio <= -REVERSE_RATIO
-          new_dir   = opposite_direction
-          next_lots = @lots * 2
-
-          if next_lots > MAX_LOTS
+          if last_cycle
             return prepare_order(
-              side: direction_to_side(new_dir),
-              quantity: @lots,
-              target_direction: nil,
               target_lots: 0,
-              reason: "Лимит лотов (#{MAX_LOTS}): закрытие позиции (#{(pnl_ratio * 100).round(3)}%)"
+              cycle_finished: true,
+              reason: "Тейк-профит (+#{(pnl_ratio * 100).round(3)}%): закрытие #{@lots.abs} лот(ов) (финальный цикл #{@completed_cycles + 1}/#{@max_cycles})"
             )
           end
 
+          next_target = opposite_sign * @base_lots
           return prepare_order(
-            side: direction_to_side(new_dir),
-            quantity: @lots + next_lots,
-            target_direction: new_dir,
-            target_lots: next_lots,
-            reason: "Переворот (#{(pnl_ratio * 100).round(3)}%): закрытие #{@lots} + открытие #{next_lots}"
+            target_lots: next_target,
+            cycle_finished: true,
+            reason: "Тейк-профит (+#{(pnl_ratio * 100).round(3)}%): разворот в #{position_label(next_target)} (цикл #{@completed_cycles + 1})"
+          )
+        end
+
+        # Стоп-переворот с удвоением объема
+        if pnl_ratio <= -@reverse_ratio
+          next_abs_lots = @lots.abs * 2
+
+          if next_abs_lots > @max_lots
+            return prepare_order(
+              target_lots: 0,
+              cycle_finished: true,
+              reason: "Лимит лотов (#{@max_lots}): закрытие #{@lots.abs} лот(ов) (#{(pnl_ratio * 100).round(3)}%)"
+            )
+          end
+
+          next_target = opposite_sign * next_abs_lots
+          return prepare_order(
+            target_lots: next_target,
+            cycle_finished: false,
+            reason: "Переворот (#{(pnl_ratio * 100).round(3)}%): #{@lots} -> #{next_target} лот(ов)"
           )
         end
 
         nil
       end
 
-      # 2. Фиксация order_id после отправки ордера на биржу
       def register_pending_order(order_id)
         @pending_order_id = order_id
         @order_sent_at    = Time.now
       end
 
-      # 3. Обработка сделок из TradesStream (фиксация по последней цене сделки)
       def on_trade(order_trades)
         return false unless @status == :waiting
         return false if @pending_order_id.nil? || order_trades.order_id != @pending_order_id
@@ -117,52 +147,60 @@ module Strategies
           @last_trade_price = (trade.price.units.to_f + (trade.price.nano.to_f / 1_000_000_000)) / @lot_size
         end
 
-        # Ждем, пока исполнятся все лоты ордера
         return false if @filled_lots < @expected_lots
 
         commit_new_position(@last_trade_price)
         true
       end
 
-      # 4. Обработка отказа биржи
       def on_order_rejected(cooldown_sec: 30)
         reset_pending!
         @cooldown_until = Time.now + cooldown_sec
         @status         = :cooldown
       end
 
-      def flat?
-        @direction.nil? || @lots <= 0
-      end
-
       private
 
-      def prepare_order(side:, quantity:, target_direction:, target_lots:, reason:)
+      def prepare_order(target_lots:, cycle_finished:, reason:)
+        delta = target_lots - @lots
+        return nil if delta.zero?
+
         @status           = :waiting
-        @expected_lots    = quantity
-        @target_direction = target_direction
+        @expected_lots    = delta.abs
         @target_lots      = target_lots
+        @cycle_finished   = cycle_finished
         @filled_lots      = 0
         @last_trade_price = nil
 
-        { side: side, quantity: quantity, reason: reason }
+        {
+          side: delta.positive? ? :buy : :sell,
+          quantity: delta.abs,
+          reason: reason
+        }
       end
 
       def commit_new_position(fill_price)
-        if @target_direction.nil? || @target_lots <= 0
-          @direction   = nil
-          @lots        = 0
-          @entry_price = nil
-          Log.info "[STATE] Позиция закрыта по цене #{fill_price.round(4)}. Статус: READY"
-        else
-          @direction   = @target_direction
-          @lots        = @target_lots
-          @entry_price = fill_price
-          Log.info "[STATE] Позиция обновлена: #{@direction.upcase} #{@lots} лот(ов) по цене #{fill_price.round(4)}. Статус: READY"
-        end
+        @completed_cycles += 1 if @cycle_finished
+        @lots              = @target_lots
+        reached_max_cycles = @max_cycles.positive? && @completed_cycles >= @max_cycles
 
-        reset_pending!
-        @status = :ready
+        if @lots.zero?
+          @entry_price = nil
+          reset_pending!
+
+          if reached_max_cycles
+            @status = :stopped
+            Log.info "[STATE] Позиция закрыта по цене #{fill_price.round(4)}. Достигнут лимит циклов (#{@completed_cycles}/#{@max_cycles}). Статус: STOPPED"
+          else
+            @status = :ready
+            Log.info "[STATE] Позиция закрыта по цене #{fill_price.round(4)}. Циклов: #{@completed_cycles}. Готов к новому циклу (READY)"
+          end
+        else
+          @entry_price = fill_price
+          reset_pending!
+          @status = :ready
+          Log.info "[STATE] Позиция обновлена: #{position_label(@lots)} по цене #{fill_price.round(4)}. Циклов: #{@completed_cycles}. Статус: READY"
+        end
       end
 
       def reset_pending!
@@ -171,26 +209,20 @@ module Strategies
         @expected_lots    = 0
         @filled_lots      = 0
         @last_trade_price = nil
-        @target_direction = nil
         @target_lots      = 0
+        @cycle_finished   = false
       end
 
       def calculate_pnl_ratio(current_price)
-        return 0.0 if @entry_price.nil? || @entry_price <= 0
+        return 0.0 if @entry_price.nil? || @entry_price <= 0 || @lots.zero?
 
-        case @direction
-        when :long  then (current_price - @entry_price) / @entry_price
-        when :short then (@entry_price - current_price) / @entry_price
-        else 0.0
-        end
+        sign = @lots.positive? ? 1 : -1
+        sign * (current_price - @entry_price) / @entry_price
       end
 
-      def opposite_direction
-        @direction == :long ? :short : :long
-      end
-
-      def direction_to_side(direction)
-        direction == :long ? :buy : :sell
+      def position_label(signed_lots)
+        dir = signed_lots.positive? ? 'LONG' : 'SHORT'
+        "#{dir} #{signed_lots.abs} лот(ов)"
       end
     end
   end

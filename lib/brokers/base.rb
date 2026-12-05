@@ -39,9 +39,16 @@ module Brokers
 
     def stop_stream
       return unless @thread
-      @thread.raise(Interrupt)
-      @thread.join(2)
+
+      thread = @thread
       @thread = nil
+
+      if thread == Thread.current
+        thread.raise(Interrupt)
+      else
+        thread.raise(Interrupt)
+        thread.join(2)
+      end
     end
 
     def stream

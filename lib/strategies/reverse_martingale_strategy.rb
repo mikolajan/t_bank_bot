@@ -1,6 +1,13 @@
 module Strategies
   class ReverseMartingaleStrategy < Base
-    def initialize(channel)
+    DEFAULT_BASE_LOTS         = Integer(ENV.fetch('RM_BASE_LOTS', 1))
+    DEFAULT_TAKE_PROFIT_PCT   = Float(ENV.fetch('RM_TAKE_PROFIT_PCT', 0.45))
+    DEFAULT_REVERSE_STEP_PCT  = Float(ENV.fetch('RM_REVERSE_STEP_PCT', 0.20))
+    DEFAULT_MAX_LOTS          = Integer(ENV.fetch('RM_MAX_LOTS', 16))
+    DEFAULT_MAX_CYCLES        = Integer(ENV.fetch('RM_MAX_CYCLES', 0))
+    DEFAULT_INITIAL_DIRECTION = ENV.fetch('RM_INITIAL_DIRECTION', 'long').strip.downcase.to_sym
+
+    def initialize(channel, **options)
       super
       @lock = Mutex.new
     end
@@ -32,8 +39,17 @@ module Strategies
     end
 
     def handle_order_trades(order_trades)
+      should_stop = false
+
       @lock.synchronize do
         @engine.on_trade(order_trades)
+        should_stop = @engine.stopped?
+      end
+
+      if should_stop
+        log_balance(stage: :final)
+        Log.info "Стратегия #{title} завершила торговый цикл и останавливается."
+        stop
       end
     rescue => e
       Log.error "Ошибка обработки сделки из стрима: #{e.message}"
@@ -43,17 +59,28 @@ module Strategies
     private
 
     def init_services
-      @account    = Services::AccountSetup.call(users_service).account
-      @instrument = Services::InstrumentSetup.call(instruments_service).instrument
+      @account = Services::AccountSetup.call(
+        users_service,
+        account_id: @options.fetch(:account_id, ENV['RM_INVEST_ACCOUNT_ID'])
+      ).account
 
-      @engine          = ReverseMartingale::Engine.new(lot_size: @instrument.lot)
+      @instrument = Services::InstrumentSetup.call(
+        instruments_service,
+        instrument_uid: @options.fetch(:instrument_uid, ENV['RM_INVEST_INSTRUMENT_UID'])
+      ).instrument
+
+      @engine = ReverseMartingale::Engine.new(
+        lot_size:          @instrument.lot,
+        base_lots:         @options.fetch(:base_lots, DEFAULT_BASE_LOTS),
+        take_profit_pct:   @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT),
+        reverse_step_pct:  @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT),
+        max_lots:          @options.fetch(:max_lots, DEFAULT_MAX_LOTS),
+        max_cycles:        @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES),
+        initial_direction: @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION)
+      )
+
       @order_processor = Services::OrderProcessor.new(
         orders_service: orders_service,
-        account_id: @account.id,
-        instrument: @instrument
-      )
-      @synchronizer = Services::AccountSynchronizer.new(
-        operations_service: operations_service,
         account_id: @account.id,
         instrument: @instrument
       )
@@ -61,7 +88,9 @@ module Strategies
 
     def start
       Log.info "Запуск стратегии #{title} по инструменту #{@instrument.ticker} [UID: #{@instrument.uid}]"
+      Log.info "[PARAMS] #{@engine.summary}"
 
+      log_balance(stage: :initial)
       sync_account_state!
 
       subscribe_to(Brokers::OrdersStreamBroker, @account.id)
@@ -98,6 +127,21 @@ module Strategies
       end
 
       sync_account_state! if need_resync
+    end
+
+    def log_balance(stage:)
+      money   = operations_service.get_portfolio(account_id: @account.id).total_amount_portfolio
+      balance = money.units.to_f + (money.nano.to_f / 1_000_000_000)
+
+      if stage == :initial
+        @initial_balance = balance
+        Log.info format('[BALANCE] Стартовый баланс портфеля: %.2f RUB', balance)
+      else
+        diff = balance - @initial_balance.to_f
+        Log.info format('[BALANCE] Итоговый баланс портфеля: %.2f RUB (результат: %+.2f RUB)', balance, diff)
+      end
+    rescue => e
+      Log.warn "[BALANCE] Не удалось получить баланс (#{stage}): #{e.message}"
     end
   end
 end

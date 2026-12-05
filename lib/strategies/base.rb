@@ -3,7 +3,7 @@ module Strategies
     TinkoffClient = Tinkoff::Public::Invest::Api::Contract::V1::Client
 
     class << self
-      def call(channel) = new(channel).tap(&:call)
+      def call(channel, **options) = new(channel, **options).tap(&:call)
 
       def inherited(subclass)
         super
@@ -23,8 +23,9 @@ module Strategies
 
     def title = self.class.title
 
-    def initialize(channel)
-      @channel = channel
+    def initialize(channel, **options)
+      @channel       = channel
+      @options       = options
       @subscriptions = []
     end
 
@@ -34,8 +35,14 @@ module Strategies
     end
 
     def stop
-      @subscriptions.each { |broker_class, key| Brokers::Registry.unsubscribe(broker_class, key, self) }
+      subs = @subscriptions.dup
       @subscriptions.clear
+
+      Thread.new do
+        subs.each do |broker_class, key|
+          Brokers::Registry.unsubscribe(broker_class: broker_class, key: key, strategy: self)
+        end
+      end.join
     end
 
     protected
@@ -53,7 +60,12 @@ module Strategies
 
     def subscribe_to(broker_class, key)
       @subscriptions << [broker_class, key]
-      Brokers::Registry.subscribe(broker_class, key, self)
+      Brokers::Registry.subscribe(
+        broker_class: broker_class,
+        channel: @channel,
+        key: key,
+        strategy: self
+      )
     end
   end
 end

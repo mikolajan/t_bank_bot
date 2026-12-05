@@ -8,6 +8,11 @@ module Tinkoff
               class OperationsService < BaseService
                 TRADE_TYPES = %i[OPERATION_TYPE_BUY OPERATION_TYPE_SELL].freeze
 
+                def get_portfolio(account_id:, currency: :RUB)
+                  request = build_request(:PortfolioRequest, account_id: account_id, currency: currency)
+                  execute_rpc(:get_portfolio, request)
+                end
+
                 def get_positions(account_id:)
                   request = build_request(:PositionsRequest, account_id: account_id)
                   execute_rpc(:get_positions, request).securities

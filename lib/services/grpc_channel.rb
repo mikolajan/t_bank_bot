@@ -2,9 +2,9 @@ require 'grpc'
 
 module Services
   class GrpcChannel
-    T_INVEST_ENDPOINT = 'invest-public-api.tinkoff.ru:443'.freeze
+    T_INVEST_ENDPOINT = ENV.fetch('T_INVEST_ENDPOINT', 'invest-public-api.tinkoff.ru:443').freeze
 
-    attr_reader :credentials, :metadata
+    attr_reader :endpoint, :credentials, :metadata
 
     def initialize(endpoint: T_INVEST_ENDPOINT, token: ENV['T_INVEST_TOKEN'])
       raise "Укажите T_INVEST_TOKEN в окружении (.env файле)" if token.nil? || token.empty?

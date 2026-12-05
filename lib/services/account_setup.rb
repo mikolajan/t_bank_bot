@@ -2,7 +2,7 @@ module Services
   class AccountSetup
     attr_reader :account
 
-    def self.call(users_service, account_id: ENV['T_INVEST_ACCOUNT_ID'])
+    def self.call(users_service, account_id: nil)
       new(users_service, account_id: account_id).call
     end
 
