@@ -1,3 +1,5 @@
+ENV['TZ'] ||= 'Europe/Moscow'
+
 require 'zeitwerk'
 
 generated_path = File.expand_path('./generated', __dir__)
