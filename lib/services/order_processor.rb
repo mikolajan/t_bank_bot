@@ -1,5 +1,27 @@
 module Services
   class OrderProcessor
+    class OrderRejectedError < StandardError
+      def market_closed?
+        message.match?(/недоступн|закрыт|аукцион|ликвидн|30079|30042|30052/i)
+      end
+
+      def asset_mismatch?
+        message.match?(/недостаточн|актив|баланс|марж|30049|30034|30043/i)
+      end
+
+      def price_limit?
+        message.match?(/планк|коридор|волатильн|30057|30058/i)
+      end
+
+      def rate_limited?
+        message.match?(/RESOURCE_EXHAUSTED|Too Many Requests|лимит запрос|429/i)
+      end
+
+      def network_error?
+        message.match?(/UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL|таймаут|соедин/i)
+      end
+    end
+
     def initialize(orders_service:, account_id:, instrument:)
       @orders_service = orders_service
       @account_id     = account_id
@@ -23,6 +45,10 @@ module Services
                  end
 
       response.order_id
+    rescue ArgumentError
+      raise
+    rescue => e
+      raise OrderRejectedError, e.message
     end
   end
 end
