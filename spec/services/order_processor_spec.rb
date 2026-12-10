@@ -11,29 +11,29 @@ RSpec.describe Services::OrderProcessor do
   end
 
   describe '#execute' do
-    it 'executes buy market order and returns order_id' do
-      response = double('PostOrderResponse', order_id: 'ord-123')
+    it 'executes buy market order with provided order_id and returns broker order_id' do
+      response = double('PostOrderResponse', order_id: 'broker-ord-123')
       expect(orders_service).to receive(:buy_market)
-        .with(account_id: 'acc-1', instrument_id: 'uid-vtbr', quantity: 2)
+        .with(account_id: 'acc-1', instrument_id: 'uid-vtbr', quantity: 2, order_id: 'client-uuid-1')
         .and_return(response)
 
-      result = processor.execute(side: :buy, quantity: 2, reason: 'Вход')
-      expect(result).to eq('ord-123')
+      result = processor.execute({ side: :buy, quantity: 2, reason: 'Вход' }, order_id: 'client-uuid-1')
+      expect(result).to eq('broker-ord-123')
     end
 
-    it 'executes sell market order and returns order_id' do
-      response = double('PostOrderResponse', order_id: 'ord-456')
+    it 'executes sell market order and returns broker order_id' do
+      response = double('PostOrderResponse', order_id: 'broker-ord-456')
       expect(orders_service).to receive(:sell_market)
-        .with(account_id: 'acc-1', instrument_id: 'uid-vtbr', quantity: 3)
+        .with(account_id: 'acc-1', instrument_id: 'uid-vtbr', quantity: 3, order_id: 'client-uuid-2')
         .and_return(response)
 
-      result = processor.execute(side: :sell, quantity: 3, reason: 'Переворот')
-      expect(result).to eq('ord-456')
+      result = processor.execute({ side: :sell, quantity: 3, reason: 'Переворот' }, order_id: 'client-uuid-2')
+      expect(result).to eq('broker-ord-456')
     end
 
     it 'raises ArgumentError on unknown side' do
       expect {
-        processor.execute(side: :hold, quantity: 1, reason: 'Тест')
+        processor.execute({ side: :hold, quantity: 1, reason: 'Тест' })
       }.to raise_error(ArgumentError)
     end
 
@@ -41,7 +41,7 @@ RSpec.describe Services::OrderProcessor do
       allow(orders_service).to receive(:buy_market).and_raise(RuntimeError, '30079: Инструмент недоступен')
 
       expect {
-        processor.execute(side: :buy, quantity: 1, reason: 'Вход')
+        processor.execute({ side: :buy, quantity: 1, reason: 'Вход' })
       }.to raise_error(described_class::OrderRejectedError, /30079/)
     end
   end

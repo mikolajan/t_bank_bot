@@ -1,3 +1,5 @@
+require 'securerandom'
+
 module Strategies
   class ReverseMartingaleStrategy < Base
     DEFAULT_BASE_LOTS         = Integer(ENV.fetch('RM_BASE_LOTS', 1))
@@ -20,13 +22,16 @@ module Strategies
 
       @lock.synchronize do
         if @state.timed_out?
-          Log.warn '[TIMEOUT] Превышено время ожидания сделки из стрима. Запускаем ресинхронизацию...'
+          Log.warn "[#{@strategy_id}] [TIMEOUT] Превышено время ожидания сделки из стрима. Запускаем ресинхронизацию..."
           need_resync = true
         else
           order = @price_engine.call(price, session_mode: session_mode)
           return unless order
 
-          order_id = @order_processor.execute(order)
+          client_order_id = SecureRandom.uuid
+          @state.register_client_order(client_order_id)
+
+          order_id = @order_processor.execute(order, order_id: client_order_id)
           @state.register_pending_order(order_id)
         end
       end
@@ -35,7 +40,7 @@ module Strategies
     rescue Services::OrderProcessor::OrderRejectedError => e
       handle_rejection(e)
     rescue => e
-      Log.error "Ошибка обработки цены в #{title}: #{e.message}"
+      Log.error "[#{@strategy_id}] Ошибка обработки цены в #{title}: #{e.message}"
       Log.error e.backtrace.first(5).join("\n")
     end
 
@@ -48,12 +53,13 @@ module Strategies
       end
 
       if should_stop
+        Services::StateArchiver.call(@storage.file_path, orders_service: orders_service)
         log_balance(stage: :final)
-        Log.info "Стратегия #{title} завершила торговый цикл и останавливается."
+        Log.info "[#{@strategy_id}] Стратегия #{title} завершила торговый цикл и останавливается."
         stop
       end
     rescue => e
-      Log.error "Ошибка обработки сделки из стрима: #{e.message}"
+      Log.error "[#{@strategy_id}] Ошибка обработки сделки из стрима: #{e.message}"
       Log.error e.backtrace.first(5).join("\n")
     end
 
@@ -70,15 +76,28 @@ module Strategies
         instrument_uid: @options.fetch(:instrument_uid, ENV['RM_INVEST_INSTRUMENT_UID'])
       ).instrument
 
-      max_cycles = @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES)
+      max_cycles       = @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES)
+      reverse_step_pct = @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT)
+      take_profit_pct  = @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT)
+      @strategy_id     = @options.fetch(:strategy_id) { "rm_#{reverse_step_pct}_#{take_profit_pct}" }
 
-      @state = ReverseMartingale::State.new
+      @storage = Services::StateStorage.new(
+        account_id: @account.id,
+        ticker: @instrument.ticker,
+        strategy_id: @strategy_id
+      )
+
+      @state = ReverseMartingale::State.new(
+        storage: @storage,
+        strategy_id: @strategy_id,
+        lot_size: @instrument.lot
+      )
 
       @price_engine = ReverseMartingale::PriceEngine.new(
         state:             @state,
         base_lots:         @options.fetch(:base_lots, DEFAULT_BASE_LOTS),
-        take_profit_pct:   @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT),
-        reverse_step_pct:  @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT),
+        take_profit_pct:   take_profit_pct,
+        reverse_step_pct:  reverse_step_pct,
         max_lots:          @options.fetch(:max_lots, DEFAULT_MAX_LOTS),
         max_cycles:        max_cycles,
         initial_direction: @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION)
@@ -93,13 +112,14 @@ module Strategies
       @order_processor = Services::OrderProcessor.new(
         orders_service: orders_service,
         account_id: @account.id,
-        instrument: @instrument
+        instrument: @instrument,
+        strategy_id: @strategy_id
       )
     end
 
     def start
-      Log.info "Запуск стратегии #{title} по инструменту #{@instrument.ticker} [UID: #{@instrument.uid}]"
-      Log.info "[PARAMS] #{@price_engine.summary}"
+      Log.info "[#{@strategy_id}] Запуск стратегии #{title} по инструменту #{@instrument.ticker} [UID: #{@instrument.uid}]"
+      Log.info "[#{@strategy_id}] [PARAMS] #{@price_engine.summary}"
 
       log_balance(stage: :initial)
       sync_account_state!
@@ -109,14 +129,16 @@ module Strategies
     end
 
     def sync_account_state!
-      signed_lots, last_price = Services::AccountSynchronizer.call(
+      signed_lots, last_price, completed_cycles = Services::AccountSynchronizer.call(
         operations_service: operations_service,
         account_id: @account.id,
-        instrument: @instrument
+        instrument: @instrument,
+        storage: @storage,
+        orders_service: orders_service
       )
 
       @lock.synchronize do
-        @state.sync!(signed_lots: signed_lots, price: last_price)
+        @state.sync!(signed_lots: signed_lots, price: last_price, completed_cycles: completed_cycles)
       end
     end
 
@@ -124,25 +146,25 @@ module Strategies
       need_resync = false
 
       @lock.synchronize do
-        Log.warn "[REJECT] #{error.message}"
+        Log.warn "[#{@strategy_id}] [REJECT] #{error.message}"
 
         if error.market_closed?
           @state.enter_cooldown!(cooldown_sec: 60)
-          Log.info '[COOLDOWN] Торги недоступны или нет ликвидности. Пауза 60 секунд.'
+          Log.info "[#{@strategy_id}] [COOLDOWN] Торги недоступны или нет ликвидности. Пауза 60 секунд."
         elsif error.rate_limited?
           @state.enter_cooldown!(cooldown_sec: 60)
-          Log.info '[COOLDOWN] Превышен лимит запросов API. Пауза 60 секунд.'
+          Log.info "[#{@strategy_id}] [COOLDOWN] Превышен лимит запросов API. Пауза 60 секунд."
         elsif error.price_limit?
           @state.enter_cooldown!(cooldown_sec: 45)
-          Log.info '[COOLDOWN] Цена на планке / ограничение волатильности. Пауза 45 секунд.'
+          Log.info "[#{@strategy_id}] [COOLDOWN] Цена на планке / ограничение волатильности. Пауза 45 секунд."
         elsif error.network_error?
           @state.enter_cooldown!(cooldown_sec: 10)
           need_resync = true
-          Log.info '[COOLDOWN] Сетевой сбой или таймаут gRPC. Пауза 10 секунд и сверка позиции.'
+          Log.info "[#{@strategy_id}] [COOLDOWN] Сетевой сбой или таймаут gRPC. Пауза 10 секунд и сверка позиции."
         elsif error.asset_mismatch?
           @state.enter_cooldown!(cooldown_sec: 30)
           need_resync = true
-          Log.info '[COOLDOWN] Недостаточно средств/активов. Пауза 30 секунд и сверка позиции.'
+          Log.info "[#{@strategy_id}] [COOLDOWN] Недостаточно средств/активов. Пауза 30 секунд и сверка позиции."
         else
           @state.enter_cooldown!(cooldown_sec: 15)
         end
@@ -157,13 +179,13 @@ module Strategies
 
       if stage == :initial
         @initial_balance = balance
-        Log.info format('[BALANCE] Стартовый баланс портфеля: %.2f RUB', balance)
+        Log.info format('[%s] [BALANCE] Стартовый баланс портфеля: %.2f RUB', @strategy_id, balance)
       else
         diff = balance - @initial_balance.to_f
-        Log.info format('[BALANCE] Итоговый баланс портфеля: %.2f RUB (результат: %+.2f RUB)', balance, diff)
+        Log.info format('[%s] [BALANCE] Итоговый баланс портфеля: %.2f RUB (результат: %+.2f RUB)', @strategy_id, balance, diff)
       end
     rescue => e
-      Log.warn "[BALANCE] Не удалось получить баланс (#{stage}): #{e.message}"
+      Log.warn "[#{@strategy_id}] [BALANCE] Не удалось получить баланс (#{stage}): #{e.message}"
     end
   end
 end

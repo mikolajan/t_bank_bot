@@ -29,13 +29,13 @@ RSpec.describe Strategies::ReverseMartingale::PriceEngine do
   end
 
   describe 'take profit (+0.45%)' do
-    it 'closes position to FLAT (0) and marks cycle_finished' do
+    it 'reverses to opposite direction with base_lots and marks cycle_finished' do
       state.sync!(signed_lots: 2, price: 300.0)
 
       order = price_engine.call(301.40, session_mode: :open_new)
 
-      expect(order).to include(side: :sell, quantity: 2)
-      expect(state.target_lots).to eq(0)
+      expect(order).to include(side: :sell, quantity: 3)
+      expect(state.target_lots).to eq(-1)
       expect(state.cycle_finished).to be(true)
     end
   end

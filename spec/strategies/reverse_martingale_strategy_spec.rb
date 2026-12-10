@@ -1,3 +1,5 @@
+require 'tmpdir'
+
 RSpec.describe Strategies::ReverseMartingaleStrategy do
   let(:v1)          { Tinkoff::Public::Invest::Api::Contract::V1 }
   let(:channel)     { instance_double(GRPC::Core::Channel) }
@@ -17,6 +19,7 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       channel,
       account_id: 'acc-1',
       instrument_uid: 'uid-vtbr',
+      strategy_id: 'rm_spec_test',
       max_cycles: 1
     )
   end
@@ -34,13 +37,27 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       ]
     )
   end
+  
+  around do |example|
+    Dir.mktmpdir do |tmp_dir|
+      @tmp_dir = tmp_dir
+      example.run
+    end
+  end
 
   before do
+    storage = Services::StateStorage.new(
+      account_id: 'acc-1',
+      ticker: 'VTBR',
+      strategy_id: 'rm_spec_test',
+      dir: @tmp_dir
+    )
+    allow(Services::StateStorage).to receive(:new).and_return(storage)
     allow(Services::SessionSchedule).to receive(:mode).and_return(:open_new)
     allow(Services::AccountSetup).to receive(:call).and_return(double(account: account))
     allow(Services::InstrumentSetup).to receive(:call).and_return(double(instrument: instrument))
     allow(Services::OrderProcessor).to receive(:new).and_return(order_proc)
-    allow(Services::AccountSynchronizer).to receive(:call).and_return([0, nil])
+    allow(Services::AccountSynchronizer).to receive(:call).and_return([0, nil, 0])
 
     allow(strategy).to receive(:users_service).and_return(users_srv)
     allow(strategy).to receive(:instruments_service).and_return(instruments_srv)
@@ -54,9 +71,9 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
     it 'opens initial order on new price, handles take profit, and stops on max_cycles' do
       strategy.call
 
-      # 1. Первый тик -> выставляет ордер на покупку 1 лота
+      # 1. Первый тик -> выставляет ордер на покупку 1 лота с client_order_id
       expect(order_proc).to receive(:execute)
-        .with(hash_including(side: :buy, quantity: 1))
+        .with(hash_including(side: :buy, quantity: 1), order_id: kind_of(String))
         .and_return('ord-entry')
 
       strategy.handle_new_price('uid-vtbr', 300.0)
@@ -66,7 +83,7 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
 
       # 3. Цена выросла на +0.50% -> тейк-профит, закрытие 1 лота в FLAT
       expect(order_proc).to receive(:execute)
-        .with(hash_including(side: :sell, quantity: 1))
+        .with(hash_including(side: :sell, quantity: 1), order_id: kind_of(String))
         .and_return('ord-tp')
 
       strategy.handle_new_price('uid-vtbr', 301.50)
@@ -94,7 +111,7 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
 
       allow(order_proc).to receive(:execute).and_raise(error_class.new('30049: Недостаточно активов'))
       expect(strategy.instance_variable_get(:@state)).to receive(:enter_cooldown!).with(cooldown_sec: 30).ordered
-      expect(Services::AccountSynchronizer).to receive(:call).ordered.and_return([0, nil])
+      expect(Services::AccountSynchronizer).to receive(:call).ordered.and_return([0, nil, 0])
 
       strategy.handle_new_price('uid-vtbr', 300.0)
       expect(strategy.instance_variable_get(:@state).status).to eq(:ready)
@@ -105,7 +122,7 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
 
       allow(order_proc).to receive(:execute).and_raise(error_class.new('gRPC DEADLINE_EXCEEDED'))
       expect(strategy.instance_variable_get(:@state)).to receive(:enter_cooldown!).with(cooldown_sec: 10).ordered
-      expect(Services::AccountSynchronizer).to receive(:call).ordered.and_return([0, nil])
+      expect(Services::AccountSynchronizer).to receive(:call).ordered.and_return([0, nil, 0])
 
       strategy.handle_new_price('uid-vtbr', 300.0)
       expect(strategy.instance_variable_get(:@state).status).to eq(:ready)

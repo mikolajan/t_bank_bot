@@ -1,98 +1,94 @@
-RSpec.describe Strategies::ReverseMartingale::PriceEngine do
-  let(:state) { Strategies::ReverseMartingale::State.new }
+require 'tmpdir'
 
-  subject(:price_engine) do
-    described_class.new(
-      state: state,
-      base_lots: 1,
-      take_profit_pct: 0.45,
-      reverse_step_pct: 0.20,
-      max_lots: 16,
-      max_cycles: 0,
-      initial_direction: :long
-    )
-  end
+RSpec.describe Strategies::ReverseMartingale::State do
+  subject(:state) { described_class.new }
 
-  describe 'entry from FLAT' do
-    it 'opens initial position in :open_new mode' do
-      order = price_engine.call(300.0, session_mode: :open_new)
-
-      expect(order).to include(side: :buy, quantity: 1)
-      expect(state.status).to eq(:waiting)
-      expect(state.target_lots).to eq(1)
-    end
-
-    it 'does not open new cycle when session_mode is :finish_only or :soft_exit' do
-      expect(price_engine.call(300.0, session_mode: :finish_only)).to be_nil
-      expect(price_engine.call(300.0, session_mode: :soft_exit)).to be_nil
+  describe 'initial state' do
+    it 'starts ready and flat' do
+      expect(state.status).to eq(:ready)
+      expect(state.flat?).to be(true)
+      expect(state.stopped?).to be(false)
+      expect(state.timed_out?).to be(false)
     end
   end
 
-  describe 'take profit (+0.45%)' do
-    it 'closes position to FLAT (0) and marks cycle_finished' do
-      state.sync!(signed_lots: 2, price: 300.0)
+  describe '#sync!' do
+    it 'syncs open position, completed_cycles and resets pending flags' do
+      state.status = :waiting
+      state.sync!(signed_lots: -4, price: 300.5, completed_cycles: 2)
 
-      order = price_engine.call(301.40, session_mode: :open_new)
+      expect(state.status).to eq(:ready)
+      expect(state.lots).to eq(-4)
+      expect(state.entry_price).to eq(300.5)
+      expect(state.completed_cycles).to eq(2)
+      expect(state.flat?).to be(false)
+      expect(state.pending_order_id).to be_nil
+      expect(state.pending_client_order_id).to be_nil
+    end
 
-      expect(order).to include(side: :sell, quantity: 2)
-      expect(state.target_lots).to eq(0)
-      expect(state.cycle_finished).to be(true)
+    it 'clears entry_price when synced to zero' do
+      state.sync!(signed_lots: 0, price: 300.5)
+
+      expect(state.flat?).to be(true)
+      expect(state.entry_price).to be_nil
     end
   end
 
-  describe 'stop reverse (-0.20%)' do
-    it 'immediately reverses 3 * n in a single order' do
-      state.sync!(signed_lots: 1, price: 300.0)
+  describe 'client and broker order tracking with storage' do
+    it 'persists client_order_id before broker ack and clears it after broker order_id arrives' do
+      Dir.mktmpdir do |tmp_dir|
+        storage = Services::StateStorage.new(
+          account_id: 'acc-1',
+          ticker: 'VTBR',
+          strategy_id: 'rm_test',
+          dir: tmp_dir
+        )
+        persisted_state = described_class.new(storage: storage)
 
-      order = price_engine.call(299.40, session_mode: :open_new)
+        persisted_state.register_client_order('client-uuid-99')
+        expect(storage.load[:pending_client_order_id]).to eq('client-uuid-99')
+        expect(storage.load[:pending_order_id]).to be_nil
 
-      expect(order).to include(side: :sell, quantity: 3)
-      expect(state.target_lots).to eq(-2)
-      expect(state.cycle_finished).to be(false)
-    end
-
-    it 'closes position and flags pending_force_stop when next_lots exceeds max_lots' do
-      state.sync!(signed_lots: 16, price: 300.0)
-
-      order = price_engine.call(299.40, session_mode: :open_new)
-
-      expect(order).to include(side: :sell, quantity: 16)
-      expect(state.target_lots).to eq(0)
-      expect(state.pending_force_stop).to be(true)
-    end
-  end
-
-  describe 'session modes' do
-    it 'closes open position when session_mode is :closed' do
-      state.sync!(signed_lots: -4, price: 300.0)
-
-      order = price_engine.call(300.0, session_mode: :closed)
-
-      expect(order).to include(side: :buy, quantity: 4)
-      expect(state.target_lots).to eq(0)
-      expect(state.cycle_finished).to be(false)
-    end
-
-    it 'performs soft exit in :soft_exit mode when doubled series reaches breakeven' do
-      state.sync!(signed_lots: 2, price: 300.0)
-
-      expect(price_engine.call(299.90, session_mode: :soft_exit)).to be_nil
-
-      order = price_engine.call(300.05, session_mode: :soft_exit)
-      expect(order).to include(side: :sell, quantity: 2)
-      expect(state.target_lots).to eq(0)
-      expect(state.cycle_finished).to be(true)
+        persisted_state.register_pending_order('broker-ord-77')
+        expect(storage.load[:pending_client_order_id]).to be_nil
+        expect(storage.load[:pending_order_id]).to eq('broker-ord-77')
+      end
     end
   end
 
-  describe 'cooldown handling' do
-    it 'pauses during cooldown and resumes after expiration' do
+  describe '#pnl_ratio' do
+    it 'calculates positive and negative ratio for LONG and SHORT' do
+      state.sync!(signed_lots: 2, price: 100.0)
+      expect(state.pnl_ratio(100.5)).to be_within(1e-6).of(0.005)
+      expect(state.pnl_ratio(99.8)).to be_within(1e-6).of(-0.002)
+
+      state.sync!(signed_lots: -2, price: 100.0)
+      expect(state.pnl_ratio(99.5)).to be_within(1e-6).of(0.005)
+      expect(state.pnl_ratio(100.2)).to be_within(1e-6).of(-0.002)
+    end
+  end
+
+  describe '#timed_out?' do
+    it 'returns true when waiting exceeds ORDER_TIMEOUT_SEC' do
+      state.status = :waiting
+      state.register_pending_order('ord-1')
+
+      expect(state.timed_out?).to be(false)
+
+      allow(Time).to receive(:now).and_return(Time.now + 11)
+      expect(state.timed_out?).to be(true)
+    end
+  end
+
+  describe '#enter_cooldown!' do
+    it 'switches status to :cooldown and clears pending orders' do
+      state.register_client_order('client-uuid-1')
       state.enter_cooldown!(cooldown_sec: 30)
 
-      expect(price_engine.call(300.0)).to be_nil
-
-      allow(Time).to receive(:now).and_return(Time.now + 31)
-      expect(price_engine.call(300.0)).to include(side: :buy, quantity: 1)
+      expect(state.status).to eq(:cooldown)
+      expect(state.pending_client_order_id).to be_nil
+      expect(state.pending_order_id).to be_nil
+      expect(state.cooldown_until).to be > Time.now
     end
   end
 end

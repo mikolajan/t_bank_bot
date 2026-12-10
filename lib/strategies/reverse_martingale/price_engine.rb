@@ -79,12 +79,23 @@ module Strategies
           )
         end
 
-        # 4. Тейк-профит -> закрываем текущую позицию в ноль (новый цикл откроется на следующем тике)
+        # 4. Тейк-профит -> переворот в противоположное направление на @base_lots (или закрытие на финальном цикле / вечером)
         if pnl_ratio >= @take_profit_ratio
+          last_cycle = @max_cycles.positive? && (@state.completed_cycles + 1 >= @max_cycles)
+
+          if last_cycle || session_mode != :open_new
+            return prepare_order(
+              target_lots: 0,
+              cycle_finished: true,
+              reason: "Тейк-профит (+#{(pnl_ratio * 100).round(3)}%): закрытие #{@state.lots.abs} лот(ов) (цикл #{@state.completed_cycles + 1})"
+            )
+          end
+
+          next_target = opposite_sign * @base_lots
           return prepare_order(
-            target_lots: 0,
+            target_lots: next_target,
             cycle_finished: true,
-            reason: "Тейк-профит (+#{(pnl_ratio * 100).round(3)}%): закрытие #{@state.lots.abs} лот(ов) (цикл #{@state.completed_cycles + 1})"
+            reason: "Тейк-профит (+#{(pnl_ratio * 100).round(3)}%): разворот в #{@state.position_label(next_target)} (цикл #{@state.completed_cycles + 1})"
           )
         end
 
@@ -118,7 +129,11 @@ module Strategies
         delta = target_lots - @state.lots
         return nil if delta.zero?
 
+        side = delta.positive? ? :buy : :sell
+
         @state.status             = :waiting
+        @state.pending_side       = side
+        @state.pending_reason     = reason
         @state.expected_lots      = delta.abs
         @state.target_lots        = target_lots
         @state.cycle_finished     = cycle_finished
@@ -127,7 +142,7 @@ module Strategies
         @state.last_trade_price   = nil
 
         {
-          side: delta.positive? ? :buy : :sell,
+          side: side,
           quantity: delta.abs,
           reason: reason
         }

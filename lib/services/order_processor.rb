@@ -1,3 +1,5 @@
+require 'securerandom'
+
 module Services
   class OrderProcessor
     class OrderRejectedError < StandardError
@@ -22,24 +24,35 @@ module Services
       end
     end
 
-    def initialize(orders_service:, account_id:, instrument:)
+    def initialize(orders_service:, account_id:, instrument:, strategy_id: nil)
       @orders_service = orders_service
       @account_id     = account_id
       @instrument     = instrument
+      @strategy_id    = strategy_id
     end
 
-    def execute(order)
+    def execute(order, order_id: SecureRandom.uuid)
       side     = order.fetch(:side)
       quantity = order.fetch(:quantity)
-      message  = "[ORDER] #{order[:reason]} -> #{side.upcase} #{quantity} лот(ов) #{@instrument.ticker}"
+      message  = "[#{@strategy_id}] [ORDER] #{order[:reason]} -> #{side.upcase} #{quantity} лот(ов) #{@instrument.ticker}"
 
       response = case side
                  when :buy
                    Support::Logger.info_green(message)
-                   @orders_service.buy_market(account_id: @account_id, instrument_id: @instrument.uid, quantity: quantity)
+                   @orders_service.buy_market(
+                     account_id: @account_id,
+                     instrument_id: @instrument.uid,
+                     quantity: quantity,
+                     order_id: order_id
+                   )
                  when :sell
                    Support::Logger.info_red(message)
-                   @orders_service.sell_market(account_id: @account_id, instrument_id: @instrument.uid, quantity: quantity)
+                   @orders_service.sell_market(
+                     account_id: @account_id,
+                     instrument_id: @instrument.uid,
+                     quantity: quantity,
+                     order_id: order_id
+                   )
                  else
                    raise ArgumentError, "Неизвестное направление заявки: #{side}"
                  end
