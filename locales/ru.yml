@@ -8,7 +8,10 @@ ru:
       retrying: Повторное подключение стрима маркет-даты для ключа [%{key}] через %{delay} секунд
     orders_stream_broker:
       starting: "Запуск стрима сделок для счета [%{key}]"
+      disconnected: "Стрим сделок для счета [%{key}] отключен"
       stopped: "Стрим сделок для счета [%{key}] остановлен"
+      retrying: "Повторное подключение стрима сделок для счета [%{key}] через %{delay} секунд"
+      error: "Ошибка в стриме сделок [%{key}] -- %{message}"
     registry:
       subscribed: Registry. Стратегия [%{strategy_name}] успешно подписалась на брокер [%{broker_class}] Инструмент [%{key}]
       unsubscribed: Registry. Стратегия [%{strategy_name}] отписалась от брокера [%{broker_class}] Инструмент [%{key}]

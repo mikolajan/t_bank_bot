@@ -3,14 +3,15 @@ require 'fileutils'
 
 module Services
   class StateStorage
-    DEFAULT_DIR = File.expand_path('../../tmp/states', __dir__)
+    DEFAULT_DIR = File.expand_path('../../log/states', __dir__)
 
-    attr_reader :file_path
+    attr_reader :file_path, :account_id
 
     def initialize(account_id:, ticker:, strategy_id:, dir: DEFAULT_DIR)
       FileUtils.mkdir_p(dir)
-      safe_name  = [account_id, ticker, strategy_id].map { |s| s.to_s.gsub(/[^a-zA-Z0-9_-]/, '_') }.join('_')
-      @file_path = File.join(dir, "#{safe_name}.jsonl")
+      @account_id = account_id
+      safe_name   = [account_id, ticker, strategy_id].map { |s| s.to_s.gsub(/[^a-zA-Z0-9_-]/, '_') }.join('_')
+      @file_path  = File.join(dir, "#{safe_name}.jsonl")
     end
 
     def load

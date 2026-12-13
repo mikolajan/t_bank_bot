@@ -39,6 +39,7 @@ module Strategies
         reached_max_cycles = @max_cycles.positive? && @state.completed_cycles >= @max_cycles
         force_stopped      = @state.pending_force_stop
         should_stop        = @state.lots.zero? && (reached_max_cycles || force_stopped)
+        cycles_progress    = @max_cycles.positive? ? "#{@state.completed_cycles}/#{@max_cycles}" : @state.completed_cycles.to_s
 
         if @state.lots.zero?
           @state.entry_price = nil
@@ -46,17 +47,22 @@ module Strategies
 
           if should_stop
             @state.status = :stopped
-            stop_reason = force_stopped ? 'Достигнут лимит лотов' : "Достигнут лимит циклов (#{@state.completed_cycles}/#{@max_cycles})"
+            stop_reason = if force_stopped
+                            "Аварийная остановка на цикле #{cycles_progress}: достигнут лимит лотов"
+                          else
+                            "Все циклы выполнены (#{cycles_progress})"
+                          end
             Log.info "[#{@state.strategy_id}] [STATE] Позиция закрыта по цене #{fill_price.round(4)}. #{stop_reason}. Статус: STOPPED"
           else
             @state.status = :ready
-            Log.info "[#{@state.strategy_id}] [STATE] Позиция закрыта по цене #{fill_price.round(4)}. Завершено циклов: #{@state.completed_cycles}. Готов к циклу #{@state.completed_cycles + 1} (READY)"
+            Log.info "[#{@state.strategy_id}] [STATE] Позиция закрыта по цене #{fill_price.round(4)}. Завершено циклов: #{cycles_progress}. Ожидание входа в цикл #{@state.completed_cycles + 1} (READY)"
           end
         else
           @state.entry_price = fill_price
           @state.reset_pending!
           @state.status = :ready
-          Log.info "[#{@state.strategy_id}] [STATE] Позиция обновлена: #{@state.position_label} по цене #{fill_price.round(4)}. Цикл: #{@state.completed_cycles + 1}/#{@max_cycles}. Статус: READY"
+          next_cycle_label = @max_cycles.positive? ? "#{@state.completed_cycles + 1}/#{@max_cycles}" : (@state.completed_cycles + 1).to_s
+          Log.info "[#{@state.strategy_id}] [STATE] Позиция обновлена: #{@state.position_label} по цене #{fill_price.round(4)}. Цикл: #{next_cycle_label}. Статус: READY"
         end
 
         @state.persist!

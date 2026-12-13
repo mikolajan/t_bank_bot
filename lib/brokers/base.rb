@@ -25,6 +25,8 @@ module Brokers
           rescue Interrupt
             Log.info t("#{class_name_to_locales}.stopped", key:)
             break
+          rescue GRPC::BadStatus => e
+            Log.warn "Обрыв соединения в #{self.class.name} [#{key}]: #{e.details}. Переподключение..."
           rescue => e
             Log.error t("#{class_name_to_locales}.error", key:, message: e.message)
             Log.error e.backtrace.join("\n")

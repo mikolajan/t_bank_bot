@@ -7,11 +7,13 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
   let(:instrument)  { double('Instrument', uid: 'uid-vtbr', ticker: 'VTBR', lot: 10) }
   let(:order_proc)  { instance_double(Services::OrderProcessor) }
   let(:money)       { v1::MoneyValue.new(units: 100_000, nano: 0, currency: 'rub') }
+  let(:zero_money)  { v1::MoneyValue.new(units: 0, nano: 0, currency: 'rub') }
   let(:portfolio)   { double('Portfolio', total_amount_portfolio: money) }
+  let(:order_state) { double('OrderState', executed_commission: zero_money, initial_commission: zero_money) }
 
   let(:users_srv)       { double('UsersService') }
   let(:instruments_srv) { double('InstrumentsService') }
-  let(:orders_srv)      { double('OrdersService') }
+  let(:orders_srv)      { double('OrdersService', get_order_state: order_state) }
   let(:operations_srv)  { double('OperationsService', get_portfolio: portfolio) }
 
   subject(:strategy) do
@@ -37,7 +39,7 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       ]
     )
   end
-  
+
   around do |example|
     Dir.mktmpdir do |tmp_dir|
       @tmp_dir = tmp_dir

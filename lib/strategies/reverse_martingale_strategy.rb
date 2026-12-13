@@ -5,7 +5,7 @@ module Strategies
     DEFAULT_BASE_LOTS         = Integer(ENV.fetch('RM_BASE_LOTS', 1))
     DEFAULT_TAKE_PROFIT_PCT   = Float(ENV.fetch('RM_TAKE_PROFIT_PCT', 0.45))
     DEFAULT_REVERSE_STEP_PCT  = Float(ENV.fetch('RM_REVERSE_STEP_PCT', 0.20))
-    DEFAULT_MAX_LOTS          = Integer(ENV.fetch('RM_MAX_LOTS', 16))
+    DEFAULT_MAX_LOTS          = Integer(ENV.fetch('RM_MAX_LOTS', 4))
     DEFAULT_MAX_CYCLES        = Integer(ENV.fetch('RM_MAX_CYCLES', 0))
     DEFAULT_INITIAL_DIRECTION = ENV.fetch('RM_INITIAL_DIRECTION', 'long').strip.downcase.to_sym
 
@@ -76,10 +76,16 @@ module Strategies
         instrument_uid: @options.fetch(:instrument_uid, ENV['RM_INVEST_INSTRUMENT_UID'])
       ).instrument
 
-      max_cycles       = @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES)
-      reverse_step_pct = @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT)
-      take_profit_pct  = @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT)
-      @strategy_id     = @options.fetch(:strategy_id) { "rm_#{reverse_step_pct}_#{take_profit_pct}" }
+      base_lots         = @options.fetch(:base_lots, DEFAULT_BASE_LOTS)
+      max_lots          = @options.fetch(:max_lots, DEFAULT_MAX_LOTS)
+      max_cycles        = @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES)
+      reverse_step_pct  = @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT)
+      take_profit_pct   = @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT)
+      initial_direction = @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION)
+
+      @strategy_id = @options.fetch(:strategy_id) do
+        "#{Time.now.strftime('%d%m%Y%H%M%S')}_rm_#{reverse_step_pct}_#{take_profit_pct}"
+      end
 
       @storage = Services::StateStorage.new(
         account_id: @account.id,
@@ -90,17 +96,27 @@ module Strategies
       @state = ReverseMartingale::State.new(
         storage: @storage,
         strategy_id: @strategy_id,
-        lot_size: @instrument.lot
+        lot_size: @instrument.lot,
+        account_id: @account.id,
+        options: {
+          instrument_uid: @instrument.uid,
+          base_lots: base_lots,
+          take_profit_pct: take_profit_pct,
+          reverse_step_pct: reverse_step_pct,
+          max_lots: max_lots,
+          max_cycles: max_cycles,
+          initial_direction: initial_direction
+        }
       )
 
       @price_engine = ReverseMartingale::PriceEngine.new(
         state:             @state,
-        base_lots:         @options.fetch(:base_lots, DEFAULT_BASE_LOTS),
+        base_lots:         base_lots,
         take_profit_pct:   take_profit_pct,
         reverse_step_pct:  reverse_step_pct,
-        max_lots:          @options.fetch(:max_lots, DEFAULT_MAX_LOTS),
+        max_lots:          max_lots,
         max_cycles:        max_cycles,
-        initial_direction: @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION)
+        initial_direction: initial_direction
       )
 
       @trade_engine = ReverseMartingale::TradeEngine.new(

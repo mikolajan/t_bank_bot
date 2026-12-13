@@ -12,11 +12,12 @@ module Strategies
                     :last_trade_price, :target_lots, :cycle_finished, :pending_force_stop,
                     :last_filled_order
 
-      def initialize(storage: nil, strategy_id: 'default', lot_size: 1, account_id: nil)
+      def initialize(storage: nil, strategy_id: 'default', lot_size: 1, account_id: nil, options: {})
         @storage           = storage
         @strategy_id       = strategy_id
         @lot_size          = [lot_size.to_i, 1].max
-        @account_id        = account_id
+        @account_id        = account_id || storage&.account_id
+        @options           = options
         @status            = :ready # :ready, :waiting, :cooldown, :stopped
         @lots              = 0      # > 0 LONG, < 0 SHORT, 0 FLAT
         @entry_price       = nil
@@ -96,6 +97,7 @@ module Strategies
         payload = {
           account_id: @account_id,
           strategy_id: @strategy_id,
+          options: @options,
           lot_size: @lot_size,
           status: @status,
           lots: @lots,
