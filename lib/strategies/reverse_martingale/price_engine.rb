@@ -45,14 +45,19 @@ module Strategies
 
         return nil unless @state.status == :ready
 
-        # 1. Вне торговой сессии: закрываем позицию в ноль и ждем следующего торгового окна
+        # 1. Вне торговой сессии: закрываем позицию (если есть) и полностью завершаем стратегию
         if session_mode == :closed
-          return nil if @state.flat?
+          if @state.flat?
+            @state.status = :stopped
+            @state.persist!
+            return nil
+          end
 
           return prepare_order(
             target_lots: 0,
             cycle_finished: false,
-            reason: "Закрытие позиции перед завершением сессии (#{@state.lots.abs} лот(ов))"
+            force_stop: true,
+            reason: "Завершение торговой сессии: закрытие #{@state.lots.abs} лот(ов)"
           )
         end
 

@@ -55,7 +55,8 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       dir: @tmp_dir
     )
     allow(Services::StateStorage).to receive(:new).and_return(storage)
-    allow(Services::SessionSchedule).to receive(:mode).and_return(:open_new)
+    schedule_double = instance_double(Strategies::ReverseMartingale::Schedule, mode: :open_new)
+    allow(Strategies::ReverseMartingale::Schedule).to receive(:new).and_return(schedule_double)
     allow(Services::AccountSetup).to receive(:call).and_return(double(account: account))
     allow(Services::InstrumentSetup).to receive(:call).and_return(double(instrument: instrument))
     allow(Services::OrderProcessor).to receive(:new).and_return(order_proc)

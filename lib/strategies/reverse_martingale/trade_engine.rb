@@ -38,6 +38,7 @@ module Strategies
 
         reached_max_cycles = @max_cycles.positive? && @state.completed_cycles >= @max_cycles
         force_stopped      = @state.pending_force_stop
+        pending_reason     = @state.pending_reason
         should_stop        = @state.lots.zero? && (reached_max_cycles || force_stopped)
         cycles_progress    = @max_cycles.positive? ? "#{@state.completed_cycles}/#{@max_cycles}" : @state.completed_cycles.to_s
 
@@ -47,10 +48,12 @@ module Strategies
 
           if should_stop
             @state.status = :stopped
-            stop_reason = if force_stopped
+            stop_reason = if reached_max_cycles
+                            "Все циклы выполнены (#{cycles_progress})"
+                          elsif pending_reason.to_s.start_with?('Лимит лотов')
                             "Аварийная остановка на цикле #{cycles_progress}: достигнут лимит лотов"
                           else
-                            "Все циклы выполнены (#{cycles_progress})"
+                            pending_reason || 'Торговая сессия завершена'
                           end
             Log.info "[#{@state.strategy_id}] [STATE] Позиция закрыта по цене #{fill_price.round(4)}. #{stop_reason}. Статус: STOPPED"
           else

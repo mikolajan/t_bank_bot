@@ -18,7 +18,8 @@ module Strategies
       return if uid != @instrument.uid
 
       need_resync  = false
-      session_mode = Services::SessionSchedule.mode
+      should_stop  = false
+      session_mode = @schedule.mode
 
       @lock.synchronize do
         if @state.timed_out?
@@ -26,17 +27,23 @@ module Strategies
           need_resync = true
         else
           order = @price_engine.call(price, session_mode: session_mode)
-          return unless order
+          if order
+            client_order_id = SecureRandom.uuid
+            @state.register_client_order(client_order_id)
 
-          client_order_id = SecureRandom.uuid
-          @state.register_client_order(client_order_id)
-
-          order_id = @order_processor.execute(order, order_id: client_order_id)
-          @state.register_pending_order(order_id)
+            order_id = @order_processor.execute(order, order_id: client_order_id)
+            @state.register_pending_order(order_id)
+          else
+            should_stop = @state.stopped?
+          end
         end
       end
 
-      sync_account_state! if need_resync
+      if should_stop
+        finish_strategy!('Торговая сессия завершена')
+      elsif need_resync
+        sync_account_state!
+      end
     rescue Services::OrderProcessor::OrderRejectedError => e
       handle_rejection(e)
     rescue => e
@@ -75,6 +82,8 @@ module Strategies
         instruments_service,
         instrument_uid: @options.fetch(:instrument_uid, ENV['RM_INVEST_INSTRUMENT_UID'])
       ).instrument
+
+      @schedule = ReverseMartingale::Schedule.new
 
       base_lots         = @options.fetch(:base_lots, DEFAULT_BASE_LOTS)
       max_lots          = @options.fetch(:max_lots, DEFAULT_MAX_LOTS)
@@ -131,6 +140,13 @@ module Strategies
         instrument: @instrument,
         strategy_id: @strategy_id
       )
+    end
+    
+    def finish_strategy!(reason = 'Торговый цикл завершен')
+      Services::StateArchiver.call(@storage.file_path, orders_service: orders_service)
+      log_balance(stage: :final)
+      Log.info "[#{@strategy_id}] #{reason}. Стратегия #{title} остановлена."
+      stop
     end
 
     def start

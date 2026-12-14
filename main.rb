@@ -79,17 +79,22 @@ common_options = {
 }
 
 begin
-  channel = Services::GrpcChannel.new
+  channel             = Services::GrpcChannel.new
+  instruments_service = Tinkoff::Public::Invest::Api::Contract::V1::Client::InstrumentsService.new(channel)
+  orders_service      = Tinkoff::Public::Invest::Api::Contract::V1::Client::OrdersService.new(channel)
 
-  # 1. Восстанавливаем незавершенные стратегии из log/states/ (и архивируем уже завершенные)
-  orders_service = Tinkoff::Public::Invest::Api::Contract::V1::Client::OrdersService.new(channel)
+  # 1. Настраиваем общий календарь и расписание биржи (MOEX)
+  Services::SessionSchedule.configure(instruments_service: instruments_service)
+
+  # 2. Восстанавливаем незавершенные стратегии из log/states/ (завершенные уйдут в archive)
   recovered_configs = Services::StateRecovery.call(orders_service: orders_service)
   recovered_ids     = recovered_configs.map { |c| c[:strategy_id] }
+
   recovered_configs.each do |options|
     ACTIVE_STRATEGIES << Strategies::ReverseMartingaleStrategy.call(channel, **options)
   end
 
-  # 2. Запускаем новые стратегии из конфига (если они еще не были восстановлены)
+  # 3. Запускаем новые стратегии из конфига (если они еще не были восстановлены)
   STRATEGIES_CONFIG.each do |config|
     next if recovered_ids.include?(config[:strategy_id])
 
@@ -97,8 +102,8 @@ begin
     ACTIVE_STRATEGIES << Strategies::ReverseMartingaleStrategy.call(channel, **options)
   end
 
-#   strategy = Services::StrategySetup.call.strategy
-#   ACTIVE_STRATEGIES << strategy.call(channel)
+  strategy = Services::StrategySetup.call.strategy
+  ACTIVE_STRATEGIES << strategy.call(channel)
 rescue => e
   Log.error t('.init_strategies_error', message: e.message)
   Log.error e.backtrace.join("\n")
