@@ -105,6 +105,15 @@ module Services
         summary[:commission_rub],
         summary[:net_pnl_rub]
       )
+
+      emoji = summary[:net_pnl_rub] >= 0 ? '✅' : '🔻'
+      Support::TelegramNotifier.notify(
+        "#{emoji} <b>Итог дня</b> <code>#{summary[:strategy_id]}</code>\n" \
+        "Циклов: <b>#{summary[:completed_cycles]}</b> | Сделок: #{summary[:total_trades]} (перев.: #{summary[:reversals]})\n" \
+        "Валовый PnL: #{format('%+.2f RUB', summary[:gross_pnl_rub])}\n" \
+        "Комиссия: -#{format('%.2f RUB', summary[:commission_rub])}\n" \
+        "Чистый итог: <b>#{format('%+.2f RUB', summary[:net_pnl_rub])}</b>"
+      )
     end
   end
 end

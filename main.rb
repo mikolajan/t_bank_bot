@@ -102,8 +102,8 @@ begin
     ACTIVE_STRATEGIES << Strategies::ReverseMartingaleStrategy.call(channel, **options)
   end
 
-  strategy = Services::StrategySetup.call.strategy
-  ACTIVE_STRATEGIES << strategy.call(channel)
+  # strategy = Services::StrategySetup.call.strategy
+  # ACTIVE_STRATEGIES << strategy.call(channel)
 rescue => e
   Log.error t('.init_strategies_error', message: e.message)
   Log.error e.backtrace.join("\n")
@@ -118,4 +118,6 @@ rescue Interrupt
   Brokers::Registry.stop_all
   Log.info t('.signal_trap.bot_stopped')
   exit(0)
+ensure
+  Support::TelegramNotifier.flush
 end

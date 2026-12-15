@@ -48,14 +48,22 @@ module Strategies
 
           if should_stop
             @state.status = :stopped
-            stop_reason = if reached_max_cycles
-                            "Все циклы выполнены (#{cycles_progress})"
-                          elsif pending_reason.to_s.start_with?('Лимит лотов')
+            stop_reason = if pending_reason.to_s.start_with?('Лимит лотов')
                             "Аварийная остановка на цикле #{cycles_progress}: достигнут лимит лотов"
+                          elsif reached_max_cycles
+                            "Все циклы выполнены (#{cycles_progress})"
                           else
                             pending_reason || 'Торговая сессия завершена'
                           end
+
             Log.info "[#{@state.strategy_id}] [STATE] Позиция закрыта по цене #{fill_price.round(4)}. #{stop_reason}. Статус: STOPPED"
+
+            if pending_reason.to_s.start_with?('Лимит лотов')
+              Support::TelegramNotifier.notify(
+                "⚠️ <b>Аварийный стоп</b> <code>#{@state.strategy_id}</code>\n" \
+                "#{stop_reason}\nЦена закрытия: #{fill_price.round(4)}"
+              )
+            end
           else
             @state.status = :ready
             Log.info "[#{@state.strategy_id}] [STATE] Позиция закрыта по цене #{fill_price.round(4)}. Завершено циклов: #{cycles_progress}. Ожидание входа в цикл #{@state.completed_cycles + 1} (READY)"

@@ -79,7 +79,7 @@ module Services
       apply_order_report(response, saved: saved, lots: lots, price: price, completed_cycles: completed_cycles)
     rescue => e
       Log.warn "[SYNC] Идемпотентный повтор #{saved[:pending_client_order_id]} не подтвержден: #{e.message}"
-      [lots, price, completed_cycles]
+      [lots, price, completed_cycles, nil]
     end
 
     def apply_order_report(report, saved:, lots:, price:, completed_cycles:)
@@ -88,6 +88,33 @@ module Services
         new_lots   = saved[:target_lots].to_i
         new_cycles = saved[:cycle_finished] ? completed_cycles + 1 : completed_cycles
         fill_price = extract_order_fill_price(report) || price
+        order_id   = report.respond_to?(:order_id) && !report.order_id.to_s.empty? ? report.order_id : saved[:pending_order_id]
+
+        if order_id && saved[:pending_side]
+          @storage.save(
+            saved.merge(
+              status: :ready,
+              lots: new_lots,
+              entry_price: new_lots.zero? ? nil : fill_price,
+              completed_cycles: new_cycles,
+              pending_client_order_id: nil,
+              pending_order_id: nil,
+              pending_side: nil,
+              pending_reason: nil,
+              pending_quantity: 0,
+              target_lots: 0,
+              cycle_finished: false,
+              pending_force_stop: false,
+              last_order_id: order_id,
+              last_side: saved[:pending_side],
+              last_qty: saved[:pending_quantity].to_i,
+              last_price: fill_price&.round(4),
+              last_reason: saved[:pending_reason],
+              updated_at: Time.now.iso8601
+            )
+          )
+        end
+
         [new_lots, new_lots.zero? ? nil : fill_price, new_cycles]
       when STATUS_CANCELLED, STATUS_REJECTED
         [lots, price, completed_cycles]

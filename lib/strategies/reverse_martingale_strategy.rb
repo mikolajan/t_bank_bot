@@ -93,7 +93,7 @@ module Strategies
       initial_direction = @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION)
 
       @strategy_id = @options.fetch(:strategy_id) do
-        "#{Time.now.strftime('%d%m%Y%H%M%S')}_rm_#{reverse_step_pct}_#{take_profit_pct}"
+        "#{Time.now.strftime('%d%m%Y%H%M%S')}_rm_#{reverse_step_pct}_#{take_profit_pct}".tr('.', '')
       end
 
       @storage = Services::StateStorage.new(
@@ -141,7 +141,7 @@ module Strategies
         strategy_id: @strategy_id
       )
     end
-    
+
     def finish_strategy!(reason = 'Торговый цикл завершен')
       Services::StateArchiver.call(@storage.file_path, orders_service: orders_service)
       log_balance(stage: :final)
@@ -152,6 +152,12 @@ module Strategies
     def start
       Log.info "[#{@strategy_id}] Запуск стратегии #{title} по инструменту #{@instrument.ticker} [UID: #{@instrument.uid}]"
       Log.info "[#{@strategy_id}] [PARAMS] #{@price_engine.summary}"
+
+      Support::TelegramNotifier.notify(
+        "🚀 <b>Старт стратегии</b> <code>#{@strategy_id}</code>\n" \
+        "Инструмент: <b>#{@instrument.ticker}</b>\n" \
+        "Параметры: #{@price_engine.summary}"
+      )
 
       log_balance(stage: :initial)
       sync_account_state!
@@ -196,6 +202,9 @@ module Strategies
         elsif error.asset_mismatch?
           @state.enter_cooldown!(cooldown_sec: 30)
           need_resync = true
+          Support::TelegramNotifier.notify(
+            "🚨 <b>Ошибка баланса/активов</b> <code>#{@strategy_id}</code>\n#{error.message}"
+          )
           Log.info "[#{@strategy_id}] [COOLDOWN] Недостаточно средств/активов. Пауза 30 секунд и сверка позиции."
         else
           @state.enter_cooldown!(cooldown_sec: 15)

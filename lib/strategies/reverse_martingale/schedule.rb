@@ -1,10 +1,10 @@
 module Strategies
   module ReverseMartingale
     class Schedule
-      SKIP_OPEN_MINUTES              = 5   # пропускаем первые 5 минут после открытия (10:00 -> 10:05)
-      STOP_NEW_BEFORE_CLOSE_MINUTES  = 100 # за 1 ч 40 мин до закрытия перестаем начинать новые циклы (17:00)
-      SOFT_EXIT_BEFORE_CLOSE_MINUTES = 40  # за 40 мин до закрытия включаем мягкий безубыток (18:00)
-      FORCE_CLOSE_BEFORE_CLOSE_MIN   = 5   # за 5 мин до закрытия принудительно закрываем всё (18:35)
+      SKIP_OPEN_MINUTES              = 55  # 09:10 + 55 мин = 10:05 МСК (старт дневного стакана + 5 мин)
+      STOP_NEW_BEFORE_CLOSE_MINUTES  = 115 # 18:55 - 115 мин = 17:00 МСК (перестаем открывать новые циклы)
+      SOFT_EXIT_BEFORE_CLOSE_MINUTES = 55  # 18:55 - 55 мин = 18:00 МСК (мягкий выход в безубыток)
+      FORCE_CLOSE_BEFORE_CLOSE_MIN   = 20  # 18:55 - 20 мин = 18:35 МСК (закрытие перед вечерним клирингом)
 
       def initialize(
         skip_open_minutes: SKIP_OPEN_MINUTES,
@@ -19,10 +19,10 @@ module Strategies
       end
 
       def mode(now = Time.now)
-        return :closed unless Services::SessionSchedule.open?(now)
+        return :closed unless Services::SessionSchedule.main_session_open?(now)
 
-        since_open = Services::SessionSchedule.minutes_since_open(now)
-        to_close   = Services::SessionSchedule.minutes_to_close(now)
+        since_open = Services::SessionSchedule.minutes_since_main_open(now)
+        to_close   = Services::SessionSchedule.minutes_to_main_close(now)
 
         return :closed      if since_open.nil? || to_close.nil?
         return :closed      if since_open < @skip_open_min

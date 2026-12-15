@@ -15,6 +15,11 @@ module Tinkoff
                   request = build_request(:FindInstrumentRequest, query: query, instrument_kind: instrument_kind)
                   execute_rpc(:find_instrument, request)
                 end
+
+                def trading_schedules(exchange:, from:, to:)
+                  request = build_request(:TradingSchedulesRequest, exchange: exchange, from: from, to: to)
+                  execute_rpc(:trading_schedules, request)
+                end
               end
             end
           end
