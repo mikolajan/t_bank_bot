@@ -11,6 +11,20 @@ module Tinkoff
                   response = execute_rpc(:get_last_prices, request)
                   response&.last_prices
                 end
+
+                def get_candles(instrument_id:, from:, to:, interval:)
+                  from_ts = Google::Protobuf::Timestamp.new(seconds: from.to_i)
+                  to_ts   = Google::Protobuf::Timestamp.new(seconds: to.to_i)
+
+                  request = build_request(
+                    :GetCandlesRequest,
+                    instrument_id: instrument_id,
+                    from: from_ts,
+                    to: to_ts,
+                    interval: interval
+                  )
+                  execute_rpc(:get_candles, request)
+                end
               end
             end
           end

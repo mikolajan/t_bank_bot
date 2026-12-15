@@ -29,43 +29,33 @@ end
 
 STRATEGIES_CONFIG = [
   {
-    strategy_id: 'vtbr_02_05',
-    instrument_uid: ENV.fetch('VTBR_INSTRUMENT_UID'),
-    reverse_step_pct: 0.2,
-    take_profit_pct: 0.5
-  }, {
-    strategy_id: 'vtbr_03_07',
-    instrument_uid: ENV.fetch('VTBR_INSTRUMENT_UID'),
+    strategy_id: 'alrs_03_07',
+    instrument_uid: ENV.fetch('ALRS_INSTRUMENT_UID'),
     reverse_step_pct: 0.3,
     take_profit_pct: 0.7
   }, {
-    strategy_id: 'vtbr_04_09',
-    instrument_uid: ENV.fetch('VTBR_INSTRUMENT_UID'),
+    strategy_id: 'alrs_04_09',
+    instrument_uid: ENV.fetch('ALRS_INSTRUMENT_UID'),
     reverse_step_pct: 0.4,
     take_profit_pct: 0.9
   }, {
-    strategy_id: 'vtbr_05_11',
-    instrument_uid: ENV.fetch('VTBR_INSTRUMENT_UID'),
+    strategy_id: 'alrs_05_11',
+    instrument_uid: ENV.fetch('ALRS_INSTRUMENT_UID'),
     reverse_step_pct: 0.5,
     take_profit_pct: 1.1
   }, {
-    strategy_id: 'sber_02_05',
-    instrument_uid: ENV.fetch('SBER_INSTRUMENT_UID'),
-    reverse_step_pct: 0.2,
-    take_profit_pct: 0.5
-  }, {
-    strategy_id: 'sber_03_07',
-    instrument_uid: ENV.fetch('SBER_INSTRUMENT_UID'),
+    strategy_id: 'rual_03_07',
+    instrument_uid: ENV.fetch('RUAL_INSTRUMENT_UID'),
     reverse_step_pct: 0.3,
     take_profit_pct: 0.7
   }, {
-    strategy_id: 'sber_04_09',
-    instrument_uid: ENV.fetch('SBER_INSTRUMENT_UID'),
+    strategy_id: 'rual_04_09',
+    instrument_uid: ENV.fetch('RUAL_INSTRUMENT_UID'),
     reverse_step_pct: 0.4,
     take_profit_pct: 0.9
   }, {
-    strategy_id: 'sber_05_11',
-    instrument_uid: ENV.fetch('SBER_INSTRUMENT_UID'),
+    strategy_id: 'rual_05_11',
+    instrument_uid: ENV.fetch('RUAL_INSTRUMENT_UID'),
     reverse_step_pct: 0.5,
     take_profit_pct: 1.1
   }
@@ -82,39 +72,68 @@ begin
   channel             = Services::GrpcChannel.new
   instruments_service = Tinkoff::Public::Invest::Api::Contract::V1::Client::InstrumentsService.new(channel)
   orders_service      = Tinkoff::Public::Invest::Api::Contract::V1::Client::OrdersService.new(channel)
+  market_data_service = Tinkoff::Public::Invest::Api::Contract::V1::Client::MarketDataService.new(channel)
 
   # 1. Настраиваем общий календарь и расписание биржи (MOEX)
   Services::SessionSchedule.configure(instruments_service: instruments_service)
 
-  # 2. Восстанавливаем незавершенные стратегии из log/states/ (завершенные уйдут в archive)
+  # 2. Создаем общий оркестратор (максимум 4 живых стратегии всего, до 2 на детектор/тикер)
+  orchestrator = Orchestration::Orchestrator.new(
+    channel: channel,
+    active_strategies: ACTIVE_STRATEGIES,
+    max_total_strategies: 10,
+    max_per_slot: 2,
+    min_price_diff_pct: 0.35,
+    cooldown_sec: 900
+  )
+
+  # 3. Восстанавливаем незавершенные стратегии из log/states/ (завершенные уйдут в archive)
   recovered_configs = Services::StateRecovery.call(orders_service: orders_service)
   recovered_ids     = recovered_configs.map { |c| c[:strategy_id] }
 
   recovered_configs.each do |options|
-    ACTIVE_STRATEGIES << Strategies::ReverseMartingaleStrategy.call(channel, **options)
+    strategy = Strategies::ReverseMartingaleStrategy.call(channel, options)
+    orchestrator.register_existing(strategy)
   end
 
-  # 3. Запускаем новые стратегии из конфига (если они еще не были восстановлены)
+  # 4. Запускаем прямые стратегии из ручного конфига (если они еще не были восстановлены)
   STRATEGIES_CONFIG.each do |config|
     next if recovered_ids.include?(config[:strategy_id])
 
-    options = common_options.merge(config)
-    ACTIVE_STRATEGIES << Strategies::ReverseMartingaleStrategy.call(channel, **options)
+    options  = common_options.merge(config)
+    strategy = Strategies::ReverseMartingaleStrategy.call(channel, options)
+    orchestrator.register_existing(strategy)
   end
 
-  # strategy = Services::StrategySetup.call.strategy
-  # ACTIVE_STRATEGIES << strategy.call(channel)
-rescue => e
-  Log.error t('.init_strategies_error', message: e.message)
-  Log.error e.backtrace.join("\n")
-  exit 1
-end
+  # 5. Прогреваем историю цен минутными свечами и запускаем поток котировок для детекторов
+  WATCHED_UIDS = [
+    ENV.fetch('SBER_INSTRUMENT_UID'),
+    ENV.fetch('MAGN_INSTRUMENT_UID', '7132b1c9-ee26-4464-b5b5-1046264b61d9')
+  ].freeze
 
-begin
+  Orchestration::PriceHistory.warmup(uids: WATCHED_UIDS, market_data_service: market_data_service)
+  Orchestration::PriceHistory.start(WATCHED_UIDS)
+
+  # 6. Запускаем детектор импульса (порог 0.25% за 10 мин -> сетка 0.45% / 1.00%, max_lots: 4, max_cycles: 1)
+  ACTIVE_DETECTORS = [
+    Orchestration::Detectors::Impulse.new(
+      orchestrator: orchestrator,
+      instrument_uids: WATCHED_UIDS,
+      threshold_pct: 0.25,
+      window_sec: 600,
+      reverse_step_pct: 0.45,
+      take_profit_pct: 1.00,
+      max_lots: 4,
+      max_cycles: 1
+    ).start
+  ].freeze
+
   Brokers::Registry.wait_all
 rescue Interrupt
   Log.warn t('.signal_trap.received')
-  ACTIVE_STRATEGIES.each { |strategy| strategy.stop }
+  ACTIVE_DETECTORS.each(&:stop) if defined?(ACTIVE_DETECTORS)
+  Orchestration::PriceHistory.stop
+  ACTIVE_STRATEGIES.each(&:stop)
   Brokers::Registry.stop_all
   Log.info t('.signal_trap.bot_stopped')
   exit(0)
