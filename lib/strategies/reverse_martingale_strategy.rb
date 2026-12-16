@@ -9,9 +9,12 @@ module Strategies
     DEFAULT_MAX_CYCLES        = Integer(ENV.fetch('RM_MAX_CYCLES', 0))
     DEFAULT_INITIAL_DIRECTION = ENV.fetch('RM_INITIAL_DIRECTION', 'long').strip.downcase.to_sym
 
+    attr_reader :state
+
     def initialize(channel, **options)
       super
-      @lock = Mutex.new
+      @lock          = Mutex.new
+      @finished_once = false
     end
 
     def handle_new_price(uid, price)
@@ -60,14 +63,15 @@ module Strategies
       end
 
       if should_stop
-        Services::StateArchiver.call(@storage.file_path, orders_service: orders_service)
-        log_balance(stage: :final)
-        Log.info "[#{@strategy_id}] Стратегия #{title} завершила торговый цикл и останавливается."
-        stop
+        finish_strategy!("Стратегия #{title} завершила торговый цикл")
       end
     rescue => e
       Log.error "[#{@strategy_id}] Ошибка обработки сделки из стрима: #{e.message}"
       Log.error e.backtrace.first(5).join("\n")
+    end
+
+    def stopped?
+      @state ? @state.stopped? : true
     end
 
     private
@@ -78,7 +82,7 @@ module Strategies
         account_id: @options.fetch(:account_id, ENV['RM_INVEST_ACCOUNT_ID'])
       ).account
 
-      @instrument = Services::InstrumentSetup.call(
+      @instrument = @options[:instrument] || Services::InstrumentSetup.call(
         instruments_service,
         instrument_uid: @options.fetch(:instrument_uid, ENV['RM_INVEST_INSTRUMENT_UID'])
       ).instrument
@@ -143,6 +147,14 @@ module Strategies
     end
 
     def finish_strategy!(reason = 'Торговый цикл завершен')
+      already_finished = @lock.synchronize do
+        next true if @finished_once
+
+        @finished_once = true
+        false
+      end
+      return if already_finished
+
       Services::StateArchiver.call(@storage.file_path, orders_service: orders_service)
       log_balance(stage: :final)
       Log.info "[#{@strategy_id}] #{reason}. Стратегия #{title} остановлена."

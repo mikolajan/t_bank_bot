@@ -61,8 +61,8 @@ RSpec.describe 'Order recovery during restart and accurate PnL archiving' do
       'OrderState',
       execution_report_status: :EXECUTION_REPORT_STATUS_FILL,
       order_id: 'ord-close',
-      average_position_price: build_money(539.0),
-      executed_order_price: build_money(539.0),
+      average_position_price: build_money(53.9),
+      executed_order_price: build_money(53.9),
       executed_commission: build_money(0.50),
       initial_commission: build_money(0.50)
     )

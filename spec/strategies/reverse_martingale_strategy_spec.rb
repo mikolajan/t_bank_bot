@@ -82,7 +82,7 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       strategy.handle_new_price('uid-vtbr', 300.0)
 
       # 2. Исполнение входа по 300.0 (3000.0 за лот из 10 акций)
-      strategy.handle_order_trades(build_order_trades(order_id: 'ord-entry', price: 3000.0, qty: 1))
+      strategy.handle_order_trades(build_order_trades(order_id: 'ord-entry', price: 300.0, qty: 1))
 
       # 3. Цена выросла на +0.50% -> тейк-профит, закрытие 1 лота в FLAT
       expect(order_proc).to receive(:execute)

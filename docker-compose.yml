@@ -1,12 +1,13 @@
 services:
   trading_bot:
+    stop_grace_period: 30s
     build: .
     volumes:
       - .:/app
       - /app/generated
     env_file:
       - .env
-    restart: always
+    restart: on-failure
     tty: true
     stdin_open: true
 
@@ -18,6 +19,7 @@ services:
       - .:/app
       - /app/generated
     environment:
+      - APP_ENV=test
       - RM_BASE_LOTS=1
       - RM_TAKE_PROFIT_PCT=0.45
       - RM_REVERSE_STEP_PCT=0.20

@@ -61,7 +61,7 @@ RSpec.describe Services::AccountSynchronizer do
         report = double(
           'OrderState',
           execution_report_status: :EXECUTION_REPORT_STATUS_FILL,
-          average_position_price: money(2994.0),
+          average_position_price: money(299.4),
           executed_order_price: nil
         )
         expect(orders_service).to receive(:get_order_state)

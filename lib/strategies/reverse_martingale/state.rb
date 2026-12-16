@@ -5,7 +5,7 @@ module Strategies
     class State
       ORDER_TIMEOUT_SEC = 10
 
-      attr_reader :strategy_id
+      attr_reader :strategy_id, :options
       attr_accessor :status, :lots, :entry_price, :cooldown_until, :completed_cycles,
                     :pending_client_order_id, :pending_order_id, :pending_side, :pending_reason,
                     :order_sent_at, :expected_lots, :filled_lots,

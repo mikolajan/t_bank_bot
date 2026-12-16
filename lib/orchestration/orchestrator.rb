@@ -35,7 +35,7 @@ module Orchestration
         return nil unless @schedule.mode(now) == :open_new
         return nil if @active_strategies.size >= @max_total_strategies
 
-        slot_key     = [signal[:detector].to_s, signal[:instrument_uid].to_s]
+        slot_key     = [signal[:detector].to_s, signal[:instrument].uid.to_s]
         slot_entries = @slots[slot_key]
 
         return nil if slot_entries.size >= @max_per_slot
@@ -126,18 +126,20 @@ module Orchestration
 
       Log.info "[ORCHESTRATOR] Запуск #{strategy_class} [#{options[:strategy_id]}] | Причина: #{signal[:reason]}" if defined?(Log)
 
-      strategy = strategy_class.call(@channel, options)
+      strategy = strategy_class.call(@channel, **options)
       @active_strategies << strategy
       @slots[slot_key] << { strategy: strategy, entry_price: signal_price }
       strategy
     end
 
     def build_options(signal, now)
-      base_opts = signal.fetch(:options).dup
-      step_str  = base_opts[:reverse_step_pct].to_s.tr('.', '')
-      tp_str    = base_opts[:take_profit_pct].to_s.tr('.', '')
+      base_opts  = signal.fetch(:options).dup
+      instrument = signal.fetch(:instrument)
+      step_str   = base_opts[:reverse_step_pct].to_s.tr('.', '')
+      tp_str     = base_opts[:take_profit_pct].to_s.tr('.', '')
 
-      base_opts[:strategy_id] ||= "#{now.strftime('%d%m%Y%H%M%S')}_#{signal[:detector]}_#{step_str}_#{tp_str}"
+      base_opts[:strategy_id] ||= "#{now.strftime('%d%m%Y%H%M%S')}_#{signal[:detector]}_#{instrument.ticker}_#{step_str}_#{tp_str}"
+      base_opts[:instrument]  ||= instrument
       base_opts
     end
   end

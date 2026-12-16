@@ -128,7 +128,7 @@ module Services
       money = report.average_position_price || report.executed_order_price
       return nil unless money
 
-      val = proto_money_to_float(money) / @lot_size
+      val = proto_money_to_float(money)
       val.positive? ? val : nil
     end
 

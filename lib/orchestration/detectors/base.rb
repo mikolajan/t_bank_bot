@@ -1,19 +1,28 @@
 module Orchestration
   module Detectors
     class Base
-      def initialize(orchestrator:, instrument_uids:)
-        @orchestrator    = orchestrator
-        @instrument_uids = Array(instrument_uids)
-        @subscriptions   = []
+      def self.title
+        "Детектор (#{name.split('::').last})"
+      end
+
+      def title
+        self.class.title
+      end
+
+      def initialize(orchestrator:, instruments:, channel: nil)
+        @orchestrator  = orchestrator
+        @channel       = channel
+        @instruments   = Array(instruments).each_with_object({}) { |inst, map| map[inst.uid] = inst }
+        @subscriptions = []
       end
 
       def start
-        @instrument_uids.each do |uid|
+        @instruments.each_key do |uid|
           @subscriptions << Brokers::Registry.subscribe(
-            Brokers::MarketDataStreamBroker,
-            uid,
-            self,
-            :handle_new_price
+            broker_class: Brokers::MarketDataStreamBroker,
+            channel: @channel,
+            key: uid,
+            strategy: self
           )
         end
         self
@@ -21,23 +30,27 @@ module Orchestration
 
       def stop
         @subscriptions.each do |sub|
+          key = sub.is_a?(Hash) ? sub[:key] : sub
           Brokers::Registry.unsubscribe(
-            Brokers::MarketDataStreamBroker,
-            sub[:key],
-            self
+            broker_class: Brokers::MarketDataStreamBroker,
+            key: key,
+            strategy: self
           )
         end
         @subscriptions.clear
       end
 
       def handle_new_price(uid, price, now = Time.now)
-        return unless @instrument_uids.include?(uid)
+        instrument = @instruments[uid]
+        return unless instrument
 
-        signal = evaluate(uid, price.to_f, now)
+        signal = evaluate(instrument, price.to_f, now)
         @orchestrator.on_signal(signal) if signal
       rescue => e
         Log.error "[DETECTOR:#{detector_name}] Ошибка обработки цены для #{uid}: #{e.message}" if defined?(Log)
       end
+      alias on_new_price handle_new_price
+      alias call handle_new_price
 
       def detector_name
         self.class.name.split('::').last.downcase
@@ -45,8 +58,7 @@ module Orchestration
 
       protected
 
-      # Переопределяется в конкретных детекторах; должен вернуть Hash сигнала или nil
-      def evaluate(_uid, _price, _now)
+      def evaluate(_instrument, _price, _now)
         raise NotImplementedError, "#{self.class.name} должен реализовать метод #evaluate"
       end
     end

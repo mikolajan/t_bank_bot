@@ -13,7 +13,7 @@ module Strategies
 
         order_trades.trades.each do |trade|
           @state.filled_lots     += trade.quantity.to_i
-          @state.last_trade_price = (trade.price.units.to_f + (trade.price.nano.to_f / 1_000_000_000)) / @lot_size
+          @state.last_trade_price = trade.price.units.to_f + (trade.price.nano.to_f / 1_000_000_000)
         end
 
         return false if @state.filled_lots < @state.expected_lots

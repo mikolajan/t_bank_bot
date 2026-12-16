@@ -6,16 +6,20 @@ module Orchestration
     Bar = Struct.new(:minute_ts, :open, :high, :low, :close, :ticks, keyword_init: true)
 
     class << self
-      def start(uids)
+      def instance = @instance ||= new
+      def title = 'История цен'
+
+      def start(instruments, channel:)
         init_state
-        Array(uids).each do |uid|
+        Array(instruments).each do |instrument|
+          uid = instrument.uid
           next if @subscriptions.key?(uid)
 
           @subscriptions[uid] = Brokers::Registry.subscribe(
-            Brokers::MarketDataStreamBroker,
-            uid,
-            self,
-            :record_tick
+            broker_class: Brokers::MarketDataStreamBroker,
+            channel: channel,
+            key: uid,
+            strategy: instance
           )
         end
         self
@@ -25,9 +29,9 @@ module Orchestration
         init_state
         @subscriptions.each do |uid, _sub|
           Brokers::Registry.unsubscribe(
-            Brokers::MarketDataStreamBroker,
-            uid,
-            self
+            broker_class: Brokers::MarketDataStreamBroker,
+            key: uid,
+            strategy: instance
           )
         end
         @subscriptions.clear
@@ -75,9 +79,10 @@ module Orchestration
         end
       end
 
-      def warmup(uids:, market_data_service:, now: Time.now)
+      def warmup(instruments:, market_data_service:, now: Time.now)
         init_state
-        Array(uids).each do |uid|
+        Array(instruments).each do |instrument|
+          uid = instrument.uid
           response = market_data_service.get_candles(
             instrument_id: uid,
             from: Time.at(now.to_i - (MAX_BARS_COUNT * 60)).utc,
@@ -104,9 +109,9 @@ module Orchestration
             recent_bars.each { |b| record_raw_tick(uid, b.minute_ts.to_f, b.close) }
           end
 
-          Log.info "[HISTORY] Прогрето #{bars.size} минутных свечей для #{uid}" if defined?(Log)
+          Log.info "[HISTORY] Прогрето #{bars.size} минутных свечей для #{instrument.ticker}" if defined?(Log)
         rescue => e
-          Log.warn "[HISTORY] Не удалось прогреть историю для #{uid}: #{e.message}" if defined?(Log)
+          Log.warn "[HISTORY] Не удалось прогреть историю для #{instrument.ticker}: #{e.message}" if defined?(Log)
         end
       end
 
@@ -168,5 +173,15 @@ module Orchestration
         end
       end
     end
+
+    def record_tick(uid, price, now = Time.now)
+      self.class.record_tick(uid, price, now)
+    end
+    alias handle_new_price record_tick
+    alias on_new_price record_tick
+    alias call record_tick
+
+    def title = self.class.title
+    def extract_uids(items) = Array(items).map { |i| i.respond_to?(:uid) ? i.uid : i.to_s }
   end
 end

@@ -5,6 +5,7 @@ RSpec.describe Orchestration::Orchestrator do
   let(:active_strategies) { [] }
   let(:schedule)          { instance_double(Strategies::ReverseMartingale::Schedule, mode: :open_new) }
   let(:strategy_class)    { class_double(Strategies::ReverseMartingaleStrategy) }
+  let(:instrument)        { double('Instrument', uid: 'uid-sber', ticker: 'SBER', lot: 1) }
   let(:t0)                { Time.iso8601('2026-12-16T11:00:00+03:00') }
 
   subject(:orchestrator) do
@@ -19,15 +20,16 @@ RSpec.describe Orchestration::Orchestrator do
     )
   end
 
-  def build_signal(detector:, price:, uid: 'uid-sber', direction: :long, step: 0.5, tp: 1.1)
+  def build_signal(detector:, price:, inst: instrument, direction: :long, step: 0.45, tp: 1.0)
     {
       detector: detector,
-      instrument_uid: uid,
+      instrument: inst,
       price: price,
       strategy_class: strategy_class,
       reason: 'Тестовый сигнал',
       options: {
-        instrument_uid: uid,
+        instrument: inst,
+        instrument_uid: inst.uid,
         initial_direction: direction,
         reverse_step_pct: step,
         take_profit_pct: tp,
@@ -37,29 +39,33 @@ RSpec.describe Orchestration::Orchestrator do
     }
   end
 
-  describe 'slot limits and price step filtering (1, 2, and 3 strategies)' do
-    it 'launches 1st strategy, allows 2nd only when price differs >= 0.35%, and blocks 3rd' do
+  describe 'strategy_id generation and slot limits' do
+    it 'includes instrument ticker in strategy_id, allows 2nd strategy >= 0.35% away, and blocks 3rd' do
       s1 = double('Strategy1', stopped?: false)
       s2 = double('Strategy2', stopped?: false)
 
-      expect(strategy_class).to receive(:call).twice.and_return(s1, s2)
+      expect(strategy_class).to receive(:call).with(
+        channel,
+        hash_including(strategy_id: '16122026110000_impulse_SBER_045_10')
+      ).and_return(s1)
 
-      # 1-я стратегия запускается по цене 275.00
+      expect(strategy_class).to receive(:call).with(
+        channel,
+        hash_including(strategy_id: '16122026110020_impulse_SBER_045_10')
+      ).and_return(s2)
+
       first = orchestrator.on_signal(build_signal(detector: 'impulse', price: 275.00), t0)
       expect(first).to eq(s1)
       expect(active_strategies.size).to eq(1)
 
-      # Попытка запустить 2-ю стратегию слишком близко (275.50 -> разница +0.18% < 0.35%) -> отклоняется
       too_close = orchestrator.on_signal(build_signal(detector: 'impulse', price: 275.50), t0 + 10)
       expect(too_close).to be_nil
       expect(active_strategies.size).to eq(1)
 
-      # 2-я стратегия запускается, когда цена ушла на +0.40% (276.10 >= 0.35%)
       second = orchestrator.on_signal(build_signal(detector: 'impulse', price: 276.10), t0 + 20)
       expect(second).to eq(s2)
       expect(active_strategies.size).to eq(2)
 
-      # Попытка запустить 3-ю стратегию по тому же детектору и бумаге (даже при сдвиге +1.0%) -> отклоняется (max_per_slot = 2)
       third = orchestrator.on_signal(build_signal(detector: 'impulse', price: 278.00), t0 + 30)
       expect(third).to be_nil
       expect(active_strategies.size).to eq(2)
@@ -88,11 +94,9 @@ RSpec.describe Orchestration::Orchestrator do
 
       orchestrator.on_signal(build_signal(detector: 'impulse', price: 275.00), t0)
 
-      # Стратегия завершилась; фиксируем завершение в t0 + 900
       allow(strategy_double).to receive(:stopped?).and_return(true)
       expect(orchestrator.on_signal(build_signal(detector: 'impulse', price: 275.00), t0 + 900)).to be_nil
 
-      # Через 16 минут (960 сек) после остановки кулдаун (900 сек) истек -> запускается новая стратегия
       expect(orchestrator.on_signal(build_signal(detector: 'impulse', price: 275.00), t0 + 1900)).to eq(new_strategy)
     end
 

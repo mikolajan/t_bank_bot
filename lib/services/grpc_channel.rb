@@ -26,5 +26,12 @@ module Services
     def endpoint
       @endpoint
     end
+
+    def inspect
+      raw_token = @metadata['authorization'].to_s.sub(/\ABearer\s+/i, '')
+      masked = raw_token.length > 12 ? "#{raw_token[0, 6]}...#{raw_token[-4, 4]}" : '***'
+
+      "#<#{self.class.name}:0x#{object_id.to_s(16)} endpoint=#{@endpoint} token=#{masked}>"
+    end
   end
 end

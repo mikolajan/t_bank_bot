@@ -26,10 +26,10 @@ RSpec.describe Strategies::ReverseMartingale::TradeEngine do
       state.target_lots   = -2
       state.register_pending_order('ord-1')
 
-      expect(trade_engine.call(build_order_trades(order_id: 'ord-1', trades: [{ qty: 1, price: 2994.0 }]))).to be(false)
+      expect(trade_engine.call(build_order_trades(order_id: 'ord-1', trades: [{ qty: 1, price: 299.4 }]))).to be(false)
       expect(state.status).to eq(:waiting)
 
-      expect(trade_engine.call(build_order_trades(order_id: 'ord-1', trades: [{ qty: 2, price: 2993.0 }]))).to be(true)
+      expect(trade_engine.call(build_order_trades(order_id: 'ord-1', trades: [{ qty: 2, price: 299.3 }]))).to be(true)
       expect(state.status).to eq(:ready)
       expect(state.lots).to eq(-2)
       expect(state.entry_price).to eq(299.3)

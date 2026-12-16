@@ -48,7 +48,7 @@ module Brokers
           brokers.clear
         end
       end
-      
+
       def wait_all
         Log.info "Реестр брокеров заблокировал главный поток. Ожидание событий биржи..."
 
