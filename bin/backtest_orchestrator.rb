@@ -5,7 +5,6 @@ require 'time'
 require 'zeitwerk'
 require 'logger'
 
-
 generated_path = File.expand_path('../generated', __dir__)
 $LOAD_PATH.unshift(generated_path)
 Dir.glob(File.join(generated_path, '*_pb.rb')).each { |f| require File.basename(f, '.rb') }
@@ -20,13 +19,13 @@ loader.push_dir(File.expand_path('../lib', __dir__))
 loader.ignore(tinkoff_path)
 loader.setup
 
-# Отключаем шумные логи в консоль на время бэктеста
 Log = Logger.new(File::NULL) unless defined?(Log)
 
 COMMISSION_RATE = 0.00055 # 0.055% на сторону
 MSK_OFFSET      = 3 * 3600
 
-# Исполнительная модель стратегии (эмулирует сделки по тикам внутри симуляции)
+MockInstrument = Struct.new(:uid, :ticker, :lot, keyword_init: true)
+
 class SimulatedStrategy
   attr_reader :gross_pnl, :commission, :trades_count, :reversals, :cycles_done, :emergency_stops, :options
 
@@ -35,7 +34,7 @@ class SimulatedStrategy
     @lot_size        = lot_size
     @step_ratio      = options.fetch(:reverse_step_pct).to_f / 100.0
     @tp_ratio        = options.fetch(:take_profit_pct).to_f / 100.0
-    @max_lots        = options.fetch(:max_lots, 4).to_i
+    @max_lots        = options.fetch(:max_lots, 1).to_i
     @max_cycles      = options.fetch(:max_cycles, 1).to_i
     @initial_sign    = options.fetch(:initial_direction, :long).to_sym == :long ? 1 : -1
     @lots            = 0
@@ -49,13 +48,8 @@ class SimulatedStrategy
     @emergency_stops = 0
   end
 
-  def stopped?
-    @stopped
-  end
-
-  def net_pnl
-    @gross_pnl - @commission
-  end
+  def stopped? = @stopped
+  def net_pnl  = @gross_pnl - @commission
 
   def on_tick(price, session_mode)
     return if @stopped
@@ -134,21 +128,19 @@ class SimulatedStrategy
   end
 end
 
-# Обертка фабрики стратегий для передачи в сигнал вместо живого API-класса
 class SimulatedStrategyFactory
   def initialize(lot_size:, on_created:)
     @lot_size   = lot_size
     @on_created = on_created
   end
 
-  def call(_channel, options)
+  def call(_channel, **options)
     strategy = SimulatedStrategy.new(options: options, lot_size: @lot_size)
     @on_created.call(strategy)
     strategy
   end
 end
 
-# Офлайн-расписание MOEX для бэктеста (без запросов в gRPC)
 class OfflineSchedule < Strategies::ReverseMartingale::Schedule
   def mode(now = Time.now)
     msk = now.getutc + MSK_OFFSET
@@ -163,24 +155,19 @@ class OfflineSchedule < Strategies::ReverseMartingale::Schedule
   end
 end
 
-def run_real_classes_backtest(
-  csv_path:,
-  ticker:,
-  lot_size:,
-  step_pct:,
-  tp_pct:,
-  impulse_pct: 0.25,
-  max_per_slot: 2,
-  min_price_diff_pct: 0.35
-)
+def run_flat_and_hourly_backtest(ticker:, lot_size:, impulse_pct:, step_range:, tp_range:, reverse_dir:)
+  csv_path = File.expand_path("../tmp/candles_5s_#{ticker}_20d.csv", __dir__)
   unless File.exist?(csv_path)
-    puts "Файл не найден: #{csv_path}"
+    puts format('%-6s | Файл %s не найден', ticker, csv_path)
     return
   end
 
-  uid               = "uid-#{ticker.downcase}"
+  srand(42)
+
+  instrument        = MockInstrument.new(uid: "uid-#{ticker.downcase}", ticker: ticker, lot: lot_size)
   active_strategies = []
   all_created       = []
+  launch_hours      = {}
   schedule          = OfflineSchedule.new
   current_day       = nil
 
@@ -189,9 +176,9 @@ def run_real_classes_backtest(
   orchestrator = Orchestration::Orchestrator.new(
     channel: nil,
     active_strategies: active_strategies,
-    max_total_strategies: max_per_slot,
-    max_per_slot: max_per_slot,
-    min_price_diff_pct: min_price_diff_pct,
+    max_total_strategies: 4,
+    max_per_slot: 2,
+    min_price_diff_pct: 0.35,
     cooldown_sec: 900,
     schedule: schedule
   )
@@ -203,22 +190,14 @@ def run_real_classes_backtest(
 
   detector = Orchestration::Detectors::Impulse.new(
     orchestrator: orchestrator,
-    instrument_uids: [uid],
+    instruments: [instrument],
     threshold_pct: impulse_pct,
     window_sec: 600,
-    reverse_step_pct: step_pct,
-    take_profit_pct: tp_pct,
-    max_lots: 4,
+    reverse_step_pct: step_range,
+    take_profit_pct: tp_range,
+    max_lots: 1,
     max_cycles: 1
   )
-
-  # Подменяем класс стратегии в сигнале на нашу тестовую фабрику
-  allow_factory = ->(signal) do
-    return nil unless signal
-
-    signal[:strategy_class] = factory
-    signal
-  end
 
   CSV.foreach(csv_path, headers: true) do |row|
     now   = Time.iso8601(row['time'])
@@ -228,62 +207,67 @@ def run_real_classes_backtest(
     day_str = (now.getutc + MSK_OFFSET).strftime('%Y-%m-%d')
     if day_str != current_day
       current_day = day_str
-      Orchestration::PriceHistory.reset!(uid)
+      Orchestration::PriceHistory.reset!(instrument.uid)
     end
 
-    # 1. Записываем тик в реальный Orchestration::PriceHistory
-    Orchestration::PriceHistory.record_tick(uid, price, now)
-
-    # 2. Обновляем все активные стратегии
+    Orchestration::PriceHistory.record_tick(instrument.uid, price, now)
     active_strategies.each { |s| s.on_tick(price, mode) }
 
-    # 3. Прогоняем тик через реальный Orchestration::Detectors::Impulse -> Orchestrator
-    signal = detector.send(:evaluate, uid, price, now)
+    signal = detector.send(:evaluate, instrument, price, now)
     if signal
-      created = orchestrator.on_signal(allow_factory.call(signal), now)
-      created&.on_tick(price, mode)
+      if reverse_dir
+        dir = signal[:options][:initial_direction]
+        signal[:options][:initial_direction] = (dir == :long ? :short : :long)
+      end
+
+      signal[:strategy_class] = factory
+      created = orchestrator.on_signal(signal, now)
+      if created
+        launch_hours[created] = (now.getutc + MSK_OFFSET).hour
+        created.on_tick(price, mode)
+      end
     end
   end
 
-  launches        = all_created.size
-  total_cycles    = all_created.sum(&:cycles_done)
-  total_reversals = all_created.sum(&:reversals)
-  total_stops     = all_created.sum(&:emergency_stops)
-  total_gross     = all_created.sum(&:gross_pnl)
-  total_comm      = all_created.sum(&:commission)
-  net_pnl         = total_gross - total_comm
+  wins        = all_created.count { |s| s.net_pnl > 0 }
+  stops       = all_created.sum(&:emergency_stops)
+  total_gross = all_created.sum(&:gross_pnl)
+  total_comm  = all_created.sum(&:commission)
+  net_pnl     = total_gross - total_comm
 
-  peak = 0.0
-  max_dd = 0.0
-  eq = 0.0
-  all_created.each do |s|
-    eq += s.net_pnl
-    peak = eq if eq > peak
-    dd = peak - eq
-    max_dd = dd if dd > max_dd
-  end
-
+  mode_label = reverse_dir ? 'ОТКАТ ' : 'ТРЕНД '
   puts format(
-    '%-6s | Сетка: %.2f%%/%.2f%% | Слотов: %d | Запусков: %2d | Циклов: %2d | Перев.: %2d | Стопов: %d | Валовый: %+7.2f₽ | Ком.: %5.2f₽ | Чистый: %+7.2f₽ | Просадка: -%5.2f₽',
-    ticker, step_pct, tp_pct, max_per_slot, launches, total_cycles, total_reversals, total_stops, total_gross, total_comm, net_pnl, max_dd
+    '%-6s | %s | Запусков: %2d | В плюс: %2d | Стопов: %2d | Валовый: %+7.2f₽ | Ком.: %5.2f₽ | Чистый: %+7.2f₽',
+    ticker, mode_label, all_created.size, wins, stops, total_gross, total_comm, net_pnl
   )
+
+  if %w[VTBR SBER].include?(ticker)
+    by_hour = all_created.group_by { |s| launch_hours[s] }.sort
+    hourly_str = by_hour.map do |hour, list|
+      h_pnl   = list.sum(&:net_pnl)
+      h_stops = list.sum(&:emergency_stops)
+      format('%02d:00 -> %+.2f₽ (%d сд / %d стоп)', hour, h_pnl, list.size, h_stops)
+    end.join(' | ')
+    puts "       По часам (#{ticker}): #{hourly_str}"
+  end
 end
 
-puts "=== БЭКТЕСТ НА БОЕВЫХ КЛАССАХ (PriceHistory + Detectors::Impulse + Orchestrator) ==="
+puts "\n=== РЕЖИМ БЕЗ УДВОЕНИЯ (max_lots: 1, строгий стоп 0.45% / тейк 1.00%, 20 дней) ==="
 [
-  [0.30, 0.70],
-  [0.45, 1.00],
-  [0.50, 1.10],
-  [0.60, 1.30]
-].each do |step, tp|
-  run_real_classes_backtest(
-    csv_path: 'tmp/candles_5s_SBER_10d.csv',
-    ticker: 'SBER',
-    lot_size: 1,
-    step_pct: step,
-    tp_pct: tp,
-    impulse_pct: 0.25,
-    max_per_slot: 2,
-    min_price_diff_pct: 0.35
+  { ticker: 'VTBR', lot: 1,  impulse: 0.50, step: 0.45, tp: 1.00, reverse: false },
+  { ticker: 'VTBR', lot: 1,  impulse: 0.45, step: 0.40, tp: 0.90, reverse: true  },
+  { ticker: 'SBER', lot: 1,  impulse: 0.50, step: 0.45, tp: 1.00, reverse: false },
+  { ticker: 'SBER', lot: 1,  impulse: 0.45, step: 0.40, tp: 0.90, reverse: true  },
+  { ticker: 'MAGN', lot: 1,  impulse: 0.50, step: 0.45, tp: 1.00, reverse: false },
+  { ticker: 'ALRS', lot: 10, impulse: 0.65, step: 0.45, tp: 1.00, reverse: false },
+  { ticker: 'RUAL', lot: 10, impulse: 0.65, step: 0.45, tp: 1.00, reverse: false }
+].each do |cfg|
+  run_flat_and_hourly_backtest(
+    ticker: cfg[:ticker],
+    lot_size: cfg[:lot],
+    impulse_pct: cfg[:impulse],
+    step_range: cfg[:step],
+    tp_range: cfg[:tp],
+    reverse_dir: cfg[:reverse]
   )
 end

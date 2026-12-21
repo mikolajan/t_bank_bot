@@ -1,10 +1,10 @@
 module Strategies
   module ReverseMartingale
     class Schedule
-      SKIP_OPEN_MINUTES              = 55  # 09:10 + 55 мин = 10:05 МСК (старт дневного стакана + 5 мин)
-      STOP_NEW_BEFORE_CLOSE_MINUTES  = 115 # 18:55 - 115 мин = 17:00 МСК (перестаем открывать новые циклы)
-      SOFT_EXIT_BEFORE_CLOSE_MINUTES = 55  # 18:55 - 55 мин = 18:00 МСК (мягкий выход в безубыток)
-      FORCE_CLOSE_BEFORE_CLOSE_MIN   = 20  # 18:55 - 20 мин = 18:35 МСК (закрытие перед вечерним клирингом)
+      SKIP_OPEN_MINUTES              = 70  # 09:10 + 70 мин  = 10:20 МСК (старт дневного стакана + 15 мин)
+      STOP_NEW_BEFORE_CLOSE_MINUTES  = 160 # 18:55 - 175 мин = 16:15 МСК (перестаем открывать новые циклы)
+      SOFT_EXIT_BEFORE_CLOSE_MINUTES = 55  # 18:55 - 55 мин  = 18:00 МСК (мягкий выход в безубыток)
+      FORCE_CLOSE_BEFORE_CLOSE_MIN   = 20  # 18:55 - 20 мин  = 18:35 МСК (закрытие перед вечерним клирингом)
 
       def initialize(
         skip_open_minutes: SKIP_OPEN_MINUTES,

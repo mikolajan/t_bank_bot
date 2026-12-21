@@ -23,7 +23,7 @@ Object.include(Support::I18nContext)
 
 ACTIVE_STRATEGIES = []
 
-["INT", "TERM"].each do |signal|
+%w[INT TERM].each do |signal|
   Signal.trap(signal) { Thread.main.raise(Interrupt) }
 end
 
@@ -36,44 +36,35 @@ begin
   # 1. Настраиваем общий календарь и расписание биржи (MOEX)
   Services::SessionSchedule.configure(instruments_service: instruments_service)
 
-  # 2. Создаем общий оркестратор (максимум 10 живых стратегии всего, до 2 на детектор/тикер)
+  # 2. Создаем общий оркестратор (максимум 10 живых стратегий, по 1 на слот детектор/тикер)
   orchestrator = Orchestration::Orchestrator.new(
     channel: channel,
     active_strategies: ACTIVE_STRATEGIES,
-    max_total_strategies: 10, # максимум 10 живых стратегии
-    max_per_slot: 2,          # максимум 2 живые стратегии на детектор
+    max_total_strategies: 10,
+    max_per_slot: 1,
     min_price_diff_pct: 0.35,
-    cooldown_sec: 900
+    cooldown_sec: 1200
   )
 
   # 3. Восстанавливаем незавершенные стратегии из log/states/ (завершенные уйдут в archive)
   recovered_configs = Services::StateRecovery.call(orders_service: orders_service)
-  recovered_ids     = recovered_configs.map { |c| c[:strategy_id] }
 
   recovered_configs.each do |options|
     strategy = Strategies::ReverseMartingaleStrategy.call(channel, **options)
     orchestrator.register_existing(strategy)
   end
 
-  # 4. Запускаем прямые стратегии из ручного конфига (если они еще не были восстановлены)
-  STRATEGIES_CONFIG.each do |config|
-    next if recovered_ids.include?(config[:strategy_id])
-
-    options  = common_options.merge(config)
-    strategy = Strategies::ReverseMartingaleStrategy.call(channel, **options)
-    orchestrator.register_existing(strategy)
-  end
-
-# 5. Прогреваем историю цен минутными свечами и запускаем поток котировок для детекторов
+  # 4. Загружаем инструменты и прогреваем историю цен минутными свечами
   WATCHED_INSTRUMENTS =
-    %w[VTBR SBER MAGN ALRS RUAL]
+    %w[VTBR SBER ALRS RUAL]
       .map { |i| ENV.fetch("#{i}_INSTRUMENT_UID") }.compact
       .map { |uid| Services::InstrumentSetup.call(instruments_service, instrument_uid: uid).instrument }
+      .freeze
 
-  Orchestration::PriceHistory.warmup(uids: WATCHED_INSTRUMENTS, market_data_service: market_data_service)
+  Orchestration::PriceHistory.warmup(instruments: WATCHED_INSTRUMENTS, market_data_service: market_data_service)
   Orchestration::PriceHistory.start(WATCHED_INSTRUMENTS, channel: channel)
 
-  # 6. Запускаем детектор импульса (порог 0.25% за 10 мин -> сетка 0.45% / 1.00%, max_lots: 4, max_cycles: 1)
+  # 5. Запускаем детектор импульса (порог 0.25% за 10 мин -> интервал сетки 0.42..0.55% / 0.95..1.25%, max_lots: 4, max_cycles: 1)
   ACTIVE_DETECTORS = [
     Orchestration::Detectors::Impulse.new(
       orchestrator: orchestrator,
@@ -81,22 +72,36 @@ begin
       instruments: WATCHED_INSTRUMENTS,
       threshold_pct: 0.25,
       window_sec: 600,
-      reverse_step_pct: 0.45,
-      take_profit_pct: 1.00,
+      reverse_step_pct: 0.42..0.55,
+      take_profit_pct: 0.95..1.25,
       max_lots: 4,
       max_cycles: 1
     ).start
   ].freeze
 
-  Brokers::Registry.wait_all
+  # 6. Ожидаем завершения сессии: после 16:15 МСК и закрытия всех активных стратегий бот завершается сам
+  schedule = Strategies::ReverseMartingale::Schedule.new
+
+  loop do
+    sleep 60
+
+    since_open   = Services::SessionSchedule.minutes_since_main_open
+    past_open    = since_open && since_open >= Strategies::ReverseMartingale::Schedule::SKIP_OPEN_MINUTES
+    session_over = !Services::SessionSchedule.main_session_open? || (past_open && schedule.mode != :open_new)
+
+    if session_over && orchestrator.active_count.zero?
+      Log.info '[MAIN] Все стратегии завершили работу после закрытия окна новых входов. Штатное завершение бота...'
+      Services::DailySummaryNotifier.call
+      break
+    end
+  end
 rescue Interrupt
   Log.warn t('.signal_trap.received')
+ensure
   ACTIVE_DETECTORS.each(&:stop) if defined?(ACTIVE_DETECTORS)
   Orchestration::PriceHistory.stop
   ACTIVE_STRATEGIES.each(&:stop)
   Brokers::Registry.stop_all
-  Log.info t('.signal_trap.bot_stopped')
-  exit(0)
-ensure
   Support::TelegramNotifier.flush
+  Log.info t('.signal_trap.bot_stopped')
 end

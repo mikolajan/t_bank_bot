@@ -11,9 +11,9 @@ if files.empty?
   exit
 end
 
-puts format("%-30s | %-6s | %-6s | %-7s | %-9s | %-9s | %-9s",
+puts format("%-35s | %-6s | %-6s | %-7s | %-9s | %-9s | %-9s",
             "Стратегия", "Циклов", "Сделок", "Перев.", "Валовый", "Комиссия", "Чистый PnL")
-puts "-" * 78
+puts "-" * 100
 
 tot_cycles = tot_trades = tot_rev = 0
 tot_gross = tot_comm = tot_net = 0.0
@@ -31,7 +31,7 @@ files.each do |path|
   tot_comm   += summary[:commission_rub].to_f
   tot_net    += summary[:net_pnl_rub].to_f
 
-  puts format("%-30s | %6d | %6d | %7d | %+8.2f₽ | %8.2f₽ | %+8.2f₽",
+  puts format("%-35s | %6d | %6d | %7d | %+8.2f₽ | %8.2f₽ | %+8.2f₽",
               summary[:strategy_id],
               summary[:completed_cycles],
               summary[:total_trades],
@@ -41,6 +41,6 @@ files.each do |path|
               summary[:net_pnl_rub])
 end
 
-puts "-" * 78
-puts format("%-30s | %6d | %6d | %7d | %+8.2f₽ | %8.2f₽ | %+8.2f₽",
+puts "-" * 100
+puts format("%-35s | %6d | %6d | %7d | %+8.2f₽ | %8.2f₽ | %+8.2f₽",
             "ИТОГО (#{files.size})", tot_cycles, tot_trades, tot_rev, tot_gross, tot_comm, tot_net)
