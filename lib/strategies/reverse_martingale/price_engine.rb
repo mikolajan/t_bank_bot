@@ -6,7 +6,7 @@ module Strategies
         base_lots: 1,
         take_profit_pct: 0.45,
         reverse_step_pct: 0.20,
-        max_lots: 16,
+        max_reversals: 2,
         max_cycles: 0,
         initial_direction: :long
       )
@@ -14,7 +14,8 @@ module Strategies
         @base_lots         = base_lots.to_i
         @take_profit_ratio = take_profit_pct.to_f / 100.0
         @reverse_ratio     = reverse_step_pct.to_f / 100.0
-        @max_lots          = max_lots.to_i
+        @max_reversals     = max_reversals.to_i
+        @max_lots          = @base_lots * (2**@max_reversals)
         @max_cycles        = max_cycles.to_i
         @initial_sign      = initial_direction.to_s.strip.downcase == 'short' ? -1 : 1
       end
@@ -24,10 +25,11 @@ module Strategies
         dir_label    = @initial_sign.positive? ? 'LONG' : 'SHORT'
 
         format(
-          'база: %d лот(ов) | тейк: +%.2f%% | переворот: -%.2f%% | макс. лотов: %d | циклов: %s | старт: %s',
+          'база: %d лот(ов) | тейк: +%.2f%% | переворот: -%.2f%% | макс. переворотов: %d (до %d лот.) | циклов: %s | старт: %s',
           @base_lots,
           @take_profit_ratio * 100,
           @reverse_ratio * 100,
+          @max_reversals,
           @max_lots,
           cycles_label,
           dir_label
@@ -113,7 +115,7 @@ module Strategies
               target_lots: 0,
               cycle_finished: true,
               force_stop: true,
-              reason: "Лимит лотов (#{@max_lots}): закрытие #{@state.lots.abs} лот(ов) (#{(pnl_ratio * 100).round(3)}%)"
+              reason: "Лимит переворотов (#{@max_reversals}, макс. #{@max_lots} лот.): закрытие #{@state.lots.abs} лот(ов) (#{(pnl_ratio * 100).round(3)}%)"
             )
           end
 

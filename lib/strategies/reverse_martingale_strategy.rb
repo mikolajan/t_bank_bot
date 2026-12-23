@@ -3,10 +3,10 @@ require 'securerandom'
 module Strategies
   class ReverseMartingaleStrategy < Base
     DEFAULT_BASE_LOTS         = Integer(ENV.fetch('RM_BASE_LOTS', 1))
-    DEFAULT_TAKE_PROFIT_PCT   = Float(ENV.fetch('RM_TAKE_PROFIT_PCT', 0.45))
-    DEFAULT_REVERSE_STEP_PCT  = Float(ENV.fetch('RM_REVERSE_STEP_PCT', 0.20))
-    DEFAULT_MAX_LOTS          = Integer(ENV.fetch('RM_MAX_LOTS', 4))
-    DEFAULT_MAX_CYCLES        = Integer(ENV.fetch('RM_MAX_CYCLES', 0))
+    DEFAULT_TAKE_PROFIT_PCT   = 0.95..1.25
+    DEFAULT_REVERSE_STEP_PCT  = 0.42..0.55
+    DEFAULT_MAX_REVERSALS     = Integer(ENV.fetch('RM_MAX_REVERSALS', 2))
+    DEFAULT_MAX_CYCLES        = Integer(ENV.fetch('RM_MAX_CYCLES', 1))
     DEFAULT_INITIAL_DIRECTION = ENV.fetch('RM_INITIAL_DIRECTION', 'long').strip.downcase.to_sym
 
     attr_reader :state
@@ -89,15 +89,18 @@ module Strategies
 
       @schedule = ReverseMartingale::Schedule.new
 
-      base_lots         = @options.fetch(:base_lots, DEFAULT_BASE_LOTS)
-      max_lots          = @options.fetch(:max_lots, DEFAULT_MAX_LOTS)
-      max_cycles        = @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES)
-      reverse_step_pct  = @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT)
-      take_profit_pct   = @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT)
-      initial_direction = @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION)
+      base_lots         = @options.fetch(:base_lots, DEFAULT_BASE_LOTS).to_i
+      max_reversals     = @options.fetch(:max_reversals, DEFAULT_MAX_REVERSALS).to_i
+      max_cycles        = @options.fetch(:max_cycles, DEFAULT_MAX_CYCLES).to_i
+      initial_direction = @options.fetch(:initial_direction, DEFAULT_INITIAL_DIRECTION).to_sym
+
+      raw_step         = @options.fetch(:reverse_step_pct, DEFAULT_REVERSE_STEP_PCT)
+      raw_tp           = @options.fetch(:take_profit_pct, DEFAULT_TAKE_PROFIT_PCT)
+      reverse_step_pct = sample_pct(raw_step)
+      take_profit_pct  = sample_tp(raw_tp, (reverse_step_pct * 2.2).round(2))
 
       @strategy_id = @options.fetch(:strategy_id) do
-        "#{Time.now.strftime('%d%m%Y%H%M%S')}_rm_#{reverse_step_pct}_#{take_profit_pct}".tr('.', '')
+        build_strategy_id(reverse_step_pct, take_profit_pct)
       end
 
       @storage = Services::StateStorage.new(
@@ -116,7 +119,7 @@ module Strategies
           base_lots: base_lots,
           take_profit_pct: take_profit_pct,
           reverse_step_pct: reverse_step_pct,
-          max_lots: max_lots,
+          max_reversals: max_reversals,
           max_cycles: max_cycles,
           initial_direction: initial_direction
         }
@@ -127,7 +130,7 @@ module Strategies
         base_lots:         base_lots,
         take_profit_pct:   take_profit_pct,
         reverse_step_pct:  reverse_step_pct,
-        max_lots:          max_lots,
+        max_reversals:     max_reversals,
         max_cycles:        max_cycles,
         initial_direction: initial_direction
       )
@@ -144,6 +147,30 @@ module Strategies
         instrument: @instrument,
         strategy_id: @strategy_id
       )
+    end
+
+    def build_strategy_id(step_pct, tp_pct)
+      timestamp = (@options[:started_at] || Time.now).strftime('%d%m%Y%H%M%S')
+      source    = @options[:detector].to_s.strip
+      source    = 'rm' if source.empty?
+      step_str  = step_pct.to_s.tr('.', '')
+      tp_str    = tp_pct.to_s.tr('.', '')
+
+      "#{timestamp}_#{source}_#{@instrument.ticker}_#{step_str}_#{tp_str}"
+    end
+
+    def sample_pct(value)
+      value.is_a?(::Range) ? rand(value).round(2) : value.to_f
+    end
+
+    def sample_tp(value, min_tp)
+      if value.is_a?(::Range)
+        low  = [value.begin.to_f, min_tp].max
+        high = [value.end.to_f, low].max
+        rand(low..high).round(2)
+      else
+        value.to_f
+      end
     end
 
     def finish_strategy!(reason = 'Торговый цикл завершен')

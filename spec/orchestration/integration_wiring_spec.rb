@@ -65,7 +65,7 @@ RSpec.describe 'Orchestration and broker wiring integration' do
       expect(orchestrator).to receive(:on_signal) do |signal|
         expect(signal[:detector]).to eq('impulse')
         expect(signal[:instrument]).to eq(instrument)
-        expect(signal[:options][:initial_direction]).to eq(:long)
+        expect(signal[:direction]).to eq(:long)
       end
 
       Orchestration::PriceHistory.instance.handle_new_price(uid, 275.80, t0 + 350)
@@ -88,6 +88,7 @@ RSpec.describe 'Orchestration and broker wiring integration' do
       described_class.new(
         channel: channel,
         active_strategies: active_strategies,
+        routes: { 'impulse' => strategy_class },
         max_total_strategies: 4,
         max_per_slot: 1,
         schedule: schedule
@@ -109,9 +110,8 @@ RSpec.describe 'Orchestration and broker wiring integration' do
       blocked_signal = {
         detector: 'impulse',
         instrument: sber_inst,
-        price: 278.0,
-        strategy_class: strategy_class,
-        options: { instrument: sber_inst, instrument_uid: 'uid-sber', reverse_step_pct: 0.45, take_profit_pct: 1.0 }
+        direction: :long,
+        price: 278.0
       }
       expect(orchestrator.on_signal(blocked_signal, t0)).to be_nil
 
@@ -119,20 +119,19 @@ RSpec.describe 'Orchestration and broker wiring integration' do
       expect(strategy_class).to receive(:call).with(
         channel,
         hash_including(
-          strategy_id: '16122026110000_impulse_MAGN_045_10',
+          detector: 'impulse',
           instrument: magn_inst,
           instrument_uid: 'uid-magn',
-          reverse_step_pct: 0.45,
-          take_profit_pct: 1.0
+          initial_direction: :long,
+          started_at: t0
         )
       ).and_return(new_strat)
 
       allowed_signal = {
         detector: 'impulse',
         instrument: magn_inst,
-        price: 38.5,
-        strategy_class: strategy_class,
-        options: { instrument: magn_inst, instrument_uid: 'uid-magn', reverse_step_pct: 0.45, take_profit_pct: 1.0 }
+        direction: :long,
+        price: 38.5
       }
       expect(orchestrator.on_signal(allowed_signal, t0)).to eq(new_strat)
     end

@@ -1,212 +1,137 @@
 require 'csv'
 require 'time'
 
-FILE_PATH   = ARGV[0] || 'tmp/candles_5s_SBER_10d.csv'
-FEE_RATE    = Float(ARGV[1] || 0.05) / 100.0
-MAX_LOTS    = Integer(ARGV[2] || 32)
-IMPULSE_PCT = Float(ARGV[3] || 0.25) # порог импульса для входа (%)
-WINDOW_SEC  = Integer(ARGV[4] || 600) # окно наблюдения в секундах (600 сек = 10 мин)
-MSK_OFFSET  = 3 * 3600
+MSK_OFFSET = 3 * 3600
 
-START_NEW_CYCLE_MIN = 10 * 60 + 5   # 10:05 МСК — старт наблюдения
-STOP_NEW_CYCLE_MIN  = 17 * 60 + 0   # 17:00 МСК — перестаем открывать новые циклы
-SOFT_EXIT_MIN       = 18 * 60 + 0   # 18:00 МСК — мягкий выход при net_cycle_pnl >= 0
-FORCE_CLOSE_MIN     = 18 * 60 + 35  # 18:35 МСК — принудительное закрытие перед клирингом
-
-days = Hash.new { |h, k| h[k] = [] }
-
-CSV.foreach(FILE_PATH, headers: true) do |row|
-  msk = Time.iso8601(row['time']).getutc + MSK_OFFSET
-  next if msk.saturday? || msk.sunday?
-
-  mins = msk.hour * 60 + msk.min
-  next if mins < START_NEW_CYCLE_MIN || mins > FORCE_CLOSE_MIN
-
-  day_key = msk.strftime('%Y-%m-%d')
-  days[day_key] << {
-    time: msk,
-    mins: mins,
-    open: row['open'].to_f,
-    high: row['high'].to_f,
-    low:  row['low'].to_f,
-    close: row['close'].to_f
-  }
+csv_path = File.expand_path('../tmp/candles_5s_SBER_20d.csv', __dir__)
+unless File.exist?(csv_path)
+  puts "Файл #{csv_path} не найден. Сначала запустите bin/fetch_candles_20d.rb SBER"
+  exit 1
 end
 
-sorted_days = days.keys.sort
-puts "Файл: #{FILE_PATH} | Дней: #{sorted_days.size} (пн-пт, 10:05 - 18:35 МСК)"
-puts "Комиссия: #{(FEE_RATE * 100).round(3)}% | Макс. лотов: #{MAX_LOTS} | Фильтр входа: импульс #{IMPULSE_PCT}% за #{WINDOW_SEC / 60} мин.\n\n"
+# Собираем 5-секундные тики в минутные свечи по дням
+candles = []
+CSV.foreach(csv_path, headers: true) do |row|
+  candles << { time: Time.iso8601(row['time']), price: row['close'].to_f }
+end
 
-def simulate_momentum_intraday(days_map, sorted_days, rev_pct:, tp_pct:, impulse_pct:, window_sec:, max_lots:, fee_rate:)
-  rev_ratio     = rev_pct / 100.0
-  tp_ratio      = tp_pct / 100.0
-  impulse_ratio = impulse_pct / 100.0
+LOOKBACK_MIN     = 25   # окно анализа: 25 минут
+MIN_TOUCHES      = 2    # минимум касаний потолка и пола
+MAX_DRIFT_RATIO  = 0.25 # общий сдвиг цены за 25 мин не больше 25% от высоты канала (нет тренда)
+MIN_ECONOMIC_PCT = 0.35 # минимальная ширина, чтобы окупить комиссию брокера (0.11% за круг)
 
-  running_pnl  = 0.0
-  max_dd       = 0.0
-  entries      = 0
-  tp_hits      = 0
-  soft_hits    = 0
-  max_lot_hits = 0
-  eod_closes   = 0
+minute_bars      = []
+current_day      = nil
+last_signal_time = nil
+found_count      = 0
 
-  sorted_days.each do |day|
-    candles = days_map[day]
-    next if candles.empty?
+puts "=== АВТОПОИСК ГОРИЗОНТАЛЬНЫХ КАНАЛОВ ПО SBER ЗА 20 ДНЕЙ (без заданной ширины) ==="
+puts format(
+  '%-19s | %-5s | %-7s | %-18s | %-8s | %-8s | %s',
+  'Время (МСК)', 'Вход', 'Ширина', 'Канал [Пол..Потолок]', 'Цена', 'Цель', 'Что было дальше на графике'
+)
+puts '-' * 115
 
-    lots        = 0
-    entry_price = 0.0
-    cycle_pnl   = 0.0
-    window      = [] # массив [time, low, high] для скользящего окна в FLAT
+candles.each_with_index do |tick, idx|
+  now   = tick[:time]
+  price = tick[:price]
+  msk   = now.getutc + MSK_OFFSET
 
-    candles.each_with_index do |c, idx|
-      is_last_bar  = (idx == candles.size - 1) || (c[:mins] >= FORCE_CLOSE_MIN)
-      can_open_new = c[:mins] >= START_NEW_CYCLE_MIN && c[:mins] < STOP_NEW_CYCLE_MIN
-      is_soft_exit = c[:mins] >= SOFT_EXIT_MIN
+  day_str = msk.strftime('%Y-%m-%d')
+  if day_str != current_day
+    current_day = day_str
+    minute_bars.clear
+  end
 
-      # Режим наблюдателя (FLAT): собираем историю за window_sec и ищем пробой/импульс
-      if lots.zero?
-        window << [c[:time], c[:low], c[:high]]
-        cutoff = c[:time] - window_sec
-        window.shift while !window.empty? && window.first[0] < cutoff
+  minute_ts = (now.to_i / 60) * 60
+  if minute_bars.empty? || minute_bars.last[:ts] != minute_ts
+    minute_bars << { ts: minute_ts, open: price, high: price, low: price, close: price }
+    minute_bars.shift while minute_bars.size > (LOOKBACK_MIN + 1)
+  else
+    b = minute_bars.last
+    b[:high]  = price if price > b[:high]
+    b[:low]   = price if price < b[:low]
+    b[:close] = price
+  end
 
-        next unless can_open_new && !is_last_bar && window.size >= 2
+  # Берём только закрытые минутные свечи (без текущей формирующейся)
+  closed = minute_bars[0...-1]
+  next if closed.size < LOOKBACK_MIN
 
-        win_low  = window.map { |w| w[1] }.min
-        win_high = window.map { |w| w[2] }.max
+  mins = msk.hour * 60 + msk.min
+  next if mins < (10 * 60 + 20) || mins >= (16 * 60 + 15)
+  next if last_signal_time && (now - last_signal_time) < 1800
 
-        # Проверяем импульс вверх (пробой от минимума окна на +impulse_pct) или вниз
-        up_move   = (c[:high] - win_low) / win_low
-        down_move = (win_high - c[:low]) / win_high
+  # 1. Вычисляем фактические границы из самих данных
+  floor_price = closed.map { |b| b[:low] }.min
+  ceil_price  = closed.map { |b| b[:high] }.max
+  span        = ceil_price - floor_price
+  next if floor_price <= 0 || span <= 0
 
-        if up_move >= impulse_ratio && up_move >= down_move
-          trigger_price = (win_low * (1.0 + impulse_ratio)).round(4)
-          trigger_price = c[:close] if trigger_price < c[:low] || trigger_price > c[:high]
+  width_pct = (span / floor_price) * 100.0
+  next if width_pct < MIN_ECONOMIC_PCT # отсекаем только шум, который меньше комиссии
 
-          lots         = 1
-          entry_price  = trigger_price
-          fee          = entry_price * fee_rate
-          running_pnl -= fee
-          cycle_pnl    = -fee
-          entries     += 1
-          window.clear
-        elsif down_move >= impulse_ratio
-          trigger_price = (win_high * (1.0 - impulse_ratio)).round(4)
-          trigger_price = c[:close] if trigger_price < c[:low] || trigger_price > c[:high]
+  # 2. Проверяем отсутствие тренда: цена в начале окна и сейчас почти на одном уровне
+  start_price = closed.first[:open]
+  net_drift   = (price - start_price).abs
+  next if (net_drift / span) > MAX_DRIFT_RATIO
 
-          lots         = -1
-          entry_price  = trigger_price
-          fee          = entry_price * fee_rate
-          running_pnl -= fee
-          cycle_pnl    = -fee
-          entries     += 1
-          window.clear
-        end
+  # 3. Проверяем минимум 2 касания верхней и нижней полок канала
+  upper_shelf = ceil_price  - (span * 0.25)
+  lower_shelf = floor_price + (span * 0.25)
+  top_touches = closed.count { |b| b[:high] >= upper_shelf }
+  bot_touches = closed.count { |b| b[:low]  <= lower_shelf }
+  next if top_touches < MIN_TOUCHES || bot_touches < MIN_TOUCHES
 
-        next
-      end
+  # 4. Ждём подхода текущей цены к полу или потолку (в пределах 10% от высоты канала)
+  edge_zone = span * 0.10
+  direction = if (price - floor_price).abs <= edge_zone && price >= (floor_price - edge_zone)
+                :long
+              elsif (ceil_price - price).abs <= edge_zone && price <= (ceil_price + edge_zone)
+                :short
+              end
+  next unless direction
 
-      # Сопровождение открытой позиции
-      ticks = lots.positive? ? [c[:low], c[:high], c[:close]] : [c[:high], c[:low], c[:close]]
+  last_signal_time = now
+  found_count += 1
 
-      ticks.each do |price|
-        break if lots.zero?
+  # Динамическая цель (75% высоты найденного канала) и стоп (35% высоты за стенку)
+  sign         = direction == :long ? 1 : -1
+  tp_pct       = (width_pct * 0.75).round(2)
+  st_pct       = (width_pct * 0.35).round(2)
+  target_price = (price * (1.0 + sign * tp_pct / 100.0)).round(2)
 
-        sign          = lots.positive? ? 1 : -1
-        pnl_ratio     = sign * (price - entry_price) / entry_price
-        close_fee     = lots.abs * price * fee_rate
-        net_cycle_pnl = cycle_pnl + lots * (price - entry_price) - close_fee
+  outcome = '⏳ Не дошла до конца дня'
+  ((idx + 1)...candles.size).each do |future_idx|
+    f_bar = candles[future_idx]
+    f_msk = f_bar[:time].getutc + MSK_OFFSET
+    break if f_msk.strftime('%Y-%m-%d') != day_str
+    break if (f_msk.hour * 60 + f_msk.min) >= (18 * 60 + 35)
 
-        # 1. Штатный тейк-профит -> выходим в 0 (FLAT) и снова ждем новый импульс
-        if pnl_ratio >= tp_ratio
-          running_pnl += lots * (price - entry_price) - close_fee
-          lots        = 0
-          entry_price = 0.0
-          cycle_pnl   = 0.0
-          tp_hits    += 1
-        # 2. Мягкий вечерний выход после 18:00 МСК при выходе серии в безубыток
-        elsif is_soft_exit && net_cycle_pnl >= 0
-          running_pnl += lots * (price - entry_price) - close_fee
-          lots        = 0
-          entry_price = 0.0
-          cycle_pnl   = 0.0
-          soft_hits  += 1
-        # 3. Стоп-переворот с удвоением
-        elsif pnl_ratio <= -rev_ratio
-          next_abs = lots.abs * 2
-
-          if next_abs > max_lots
-            running_pnl  += lots * (price - entry_price) - close_fee
-            lots          = 0
-            entry_price   = 0.0
-            cycle_pnl     = 0.0
-            max_lot_hits += 1
-          else
-            target_lots  = -sign * next_abs
-            delta        = target_lots - lots
-            trade_pnl    = lots * (price - entry_price) - (delta.abs * price * fee_rate)
-            running_pnl += trade_pnl
-            cycle_pnl   += trade_pnl
-
-            lots        = target_lots
-            entry_price = price
-          end
-        end
-
-        floating = running_pnl + (lots.zero? ? 0.0 : lots * (price - entry_price))
-        max_dd   = floating if floating < max_dd
-      end
-
-      # Принудительное закрытие в 18:35 МСК перед вечерним клирингом
-      if is_last_bar && !lots.zero?
-        close_price  = c[:close]
-        running_pnl += lots * (close_price - entry_price) - (lots.abs * close_price * fee_rate)
-        lots         = 0
-        entry_price  = 0.0
-        cycle_pnl    = 0.0
-        eod_closes  += 1
-        max_dd       = running_pnl if running_pnl < max_dd
-      end
+    pnl_pct = sign * ((f_bar[:price] - price) / price) * 100.0
+    if pnl_pct >= tp_pct
+      mins_taken = ((f_bar[:time] - now) / 60.0).round
+      outcome = "✅ ОТСКОК (+#{tp_pct}%) за #{mins_taken} мин (#{f_msk.strftime('%H:%M')})"
+      break
+    elsif pnl_pct <= -st_pct
+      mins_taken = ((f_bar[:time] - now) / 60.0).round
+      outcome = "❌ ПРОБОЙ (-#{st_pct}%) за #{mins_taken} мин (#{f_msk.strftime('%H:%M')})"
+      break
     end
   end
 
-  {
-    pnl: running_pnl,
-    max_dd: max_dd,
-    entries: entries,
-    tp_hits: tp_hits,
-    soft_hits: soft_hits,
-    max_hits: max_lot_hits,
-    eod_closes: eod_closes
-  }
-end
-
-grid = [
-  [0.20, 0.45],
-  [0.25, 0.55],
-  [0.30, 0.65],
-  [0.35, 0.75],
-  [0.40, 0.90],
-  [0.45, 1.00],
-  [0.50, 1.10]
-]
-
-puts format(
-  '%-12s | %-9s | %-9s | %-7s | %-6s | %-8s | %-8s | %-8s',
-  'Шаг / Тейк', 'Итог PnL', 'Просадка', 'Входов', 'Тейков', 'Мягк.18+', 'Стоп-MAX', 'Закр.18:35'
-)
-puts '-' * 88
-
-grid.each do |rev, tp|
-  res = simulate_momentum_intraday(
-    days, sorted_days,
-    rev_pct: rev, tp_pct: tp,
-    impulse_pct: IMPULSE_PCT, window_sec: WINDOW_SEC,
-    max_lots: MAX_LOTS, fee_rate: FEE_RATE
-  )
-
   puts format(
-    '%-12s | %+8.2f₽ | %8.2f₽ | %7d | %6d | %8d | %8d | %8d',
-    "#{rev}% / #{tp}%", res[:pnl], res[:max_dd], res[:entries], res[:tp_hits], res[:soft_hits], res[:max_hits], res[:eod_closes]
+    '%-19s | %-5s | %6.2f%% | [%-7.2f..%-7.2f] | %8.2f | %8.2f | %s',
+    msk.strftime('%Y-%m-%d %H:%M:%S'),
+    direction.to_s.upcase,
+    width_pct,
+    floor_price,
+    ceil_price,
+    price,
+    target_price,
+    outcome
   )
 end
+
+puts '-' * 115
+puts "Всего найдено естественных каналов по SBER: #{found_count}"

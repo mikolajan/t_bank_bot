@@ -63,19 +63,30 @@ begin
 
   Orchestration::PriceHistory.warmup(instruments: WATCHED_INSTRUMENTS, market_data_service: market_data_service)
   Orchestration::PriceHistory.start(WATCHED_INSTRUMENTS, channel: channel)
-
-  # 5. Запускаем детектор импульса (порог 0.25% за 10 мин -> интервал сетки 0.42..0.55% / 0.95..1.25%, max_lots: 4, max_cycles: 1)
+  
+  # 5. Запускаем боевой детектор импульса и наблюдатели (Imp и Range)
   ACTIVE_DETECTORS = [
     Orchestration::Detectors::Impulse.new(
       orchestrator: orchestrator,
       channel: channel,
       instruments: WATCHED_INSTRUMENTS,
       threshold_pct: 0.25,
-      window_sec: 600,
-      reverse_step_pct: 0.42..0.55,
-      take_profit_pct: 0.95..1.25,
-      max_lots: 4,
-      max_cycles: 1
+      window_sec: 600
+    ).start,
+
+    # 2. Наблюдатель матрицы импульсов (0.25%/10м, 0.35%/10м, 0.45%/10м, 0.35%/15м -> log/impulses_YYYY-MM-DD.jsonl)
+    Orchestration::Detectors::Imp.new(
+      orchestrator: orchestrator,
+      channel: channel,
+      instruments: WATCHED_INSTRUMENTS
+    ).start,
+
+    # 3. Наблюдатель горизонтальных каналов (log/channels_YYYY-MM-DD.jsonl)
+    Orchestration::Detectors::Range.new(
+      orchestrator: orchestrator,
+      channel: channel,
+      instruments: WATCHED_INSTRUMENTS,
+      shadow_only: true
     ).start
   ].freeze
 

@@ -12,6 +12,7 @@ RSpec.describe Orchestration::Orchestrator do
     described_class.new(
       channel: channel,
       active_strategies: active_strategies,
+      routes: { 'impulse' => strategy_class, 'range' => strategy_class },
       max_total_strategies: 4,
       max_per_slot: 2,
       min_price_diff_pct: 0.35,
@@ -20,38 +21,41 @@ RSpec.describe Orchestration::Orchestrator do
     )
   end
 
-  def build_signal(detector:, price:, inst: instrument, direction: :long, step: 0.45, tp: 1.0)
+  def build_signal(detector:, price:, inst: instrument, direction: :long)
     {
       detector: detector,
       instrument: inst,
+      direction: direction,
       price: price,
-      strategy_class: strategy_class,
-      reason: 'Тестовый сигнал',
-      options: {
-        instrument: inst,
-        instrument_uid: inst.uid,
-        initial_direction: direction,
-        reverse_step_pct: step,
-        take_profit_pct: tp,
-        max_lots: 4,
-        max_cycles: 1
-      }
+      reason: 'Тестовый сигнал'
     }
   end
 
-  describe 'strategy_id generation and slot limits' do
-    it 'includes instrument ticker in strategy_id, allows 2nd strategy >= 0.35% away, and blocks 3rd' do
+  describe 'routing and slot limits' do
+    it 'routes signal to configured strategy class, allows 2nd >= 0.35% away, and blocks 3rd' do
       s1 = double('Strategy1', stopped?: false)
       s2 = double('Strategy2', stopped?: false)
 
       expect(strategy_class).to receive(:call).with(
         channel,
-        hash_including(strategy_id: '16122026110000_impulse_SBER_045_10')
+        hash_including(
+          detector: 'impulse',
+          instrument: instrument,
+          instrument_uid: 'uid-sber',
+          initial_direction: :long,
+          started_at: t0
+        )
       ).and_return(s1)
 
       expect(strategy_class).to receive(:call).with(
         channel,
-        hash_including(strategy_id: '16122026110020_impulse_SBER_045_10')
+        hash_including(
+          detector: 'impulse',
+          instrument: instrument,
+          instrument_uid: 'uid-sber',
+          initial_direction: :long,
+          started_at: t0 + 20
+        )
       ).and_return(s2)
 
       first = orchestrator.on_signal(build_signal(detector: 'impulse', price: 275.00), t0)

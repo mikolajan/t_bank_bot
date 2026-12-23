@@ -1,32 +1,7 @@
-# docker compose run --rm trading_bot bundle exec ruby bin/export_sec_candles.rb
-
-require 'csv'
-require 'time'
-require 'fileutils'
-require 'zeitwerk'
-
-generated_path = File.expand_path('../generated', __dir__)
-$LOAD_PATH.unshift(generated_path)
-Dir.glob(File.join(generated_path, '*_pb.rb')).each { |f| require File.basename(f, '.rb') }
-
-tinkoff_path = File.expand_path('../lib/tinkoff', __dir__)
-base_service = Dir.glob(File.join(tinkoff_path, '**/base_service.rb')).first
-require base_service if base_service
-Dir.glob(File.join(tinkoff_path, '**/*.rb')).sort.each { |f| require f }
-
-loader = Zeitwerk::Loader.new
-loader.push_dir(File.expand_path('../lib', __dir__))
-loader.ignore(tinkoff_path)
-loader.setup
-
 TICKERS       = ARGV.empty? ? %w[VTBR SBER MAGN ALRS RUAL] : ARGV.map(&:upcase)
 TRADING_DAYS  = 20
 MSK_OFFSET    = 3 * 3600
 CHUNK_SECONDS = 2 * 3600 # лимит API для 5-секундных свечей
-
-channel  = Services::GrpcChannel.new
-inst_srv = Tinkoff::Public::Invest::Api::Contract::V1::Client::InstrumentsService.new(channel)
-md_srv   = Tinkoff::Public::Invest::Api::Contract::V1::Client::MarketDataService.new(channel)
 
 def trading_dates(count)
   dates = []

@@ -1,6 +1,7 @@
 module Orchestration
   class PriceHistory
-    TICKS_RETENTION_SEC = 600 # храним сырые тики за последние 10 минут
+    # TICKS_RETENTION_SEC = 600 # храним сырые тики за последние 10 минут
+    TICKS_RETENTION_SEC = 1200 # храним сырые тики за последние 20 минут для теста Detectors::Imp
     MAX_BARS_COUNT      = 60  # храним 60 минутных свечей (1 час)
 
     Bar = Struct.new(:minute_ts, :open, :high, :low, :close, :ticks, keyword_init: true)

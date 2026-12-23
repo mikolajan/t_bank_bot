@@ -1,4 +1,5 @@
 require 'tmpdir'
+require 'time'
 
 RSpec.describe Strategies::ReverseMartingaleStrategy do
   let(:v1)          { Tinkoff::Public::Invest::Api::Contract::V1 }
@@ -22,6 +23,8 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       account_id: 'acc-1',
       instrument_uid: 'uid-vtbr',
       strategy_id: 'rm_spec_test',
+      reverse_step_pct: 0.20,
+      take_profit_pct: 0.45,
       max_cycles: 1
     )
   end
@@ -94,6 +97,41 @@ RSpec.describe Strategies::ReverseMartingaleStrategy do
       # 4. Исполнение тейк-профита (цикл 1/1 завершен) -> стратегия останавливается
       expect(strategy).to receive(:stop)
       strategy.handle_order_trades(build_order_trades(order_id: 'ord-tp', price: 3015.0, qty: 1))
+    end
+  end
+
+  describe 'grid randomization and strategy_id generation' do
+    it 'samples step and take_profit with tp >= (step * 2.2).round(2) and builds detector strategy_id' do
+      t0 = Time.iso8601('2026-12-23T11:05:30+03:00')
+
+      30.times do
+        s = described_class.new(
+          channel,
+          account_id: 'acc-1',
+          instrument: instrument,
+          detector: 'impulse',
+          started_at: t0
+        )
+        allow(s).to receive(:users_service).and_return(users_srv)
+        allow(s).to receive(:instruments_service).and_return(instruments_srv)
+        allow(s).to receive(:orders_service).and_return(orders_srv)
+        allow(s).to receive(:operations_service).and_return(operations_srv)
+        allow(s).to receive(:subscribe_to)
+        allow(s).to receive(:stop)
+
+        s.call
+
+        step = s.state.options[:reverse_step_pct]
+        tp   = s.state.options[:take_profit_pct]
+
+        expect(step).to be_between(0.42, 0.55).inclusive
+        expect(tp).to be_between(0.95, 1.25).inclusive
+        expect(tp).to be >= (step * 2.2).round(2)
+
+        step_str = step.to_s.tr('.', '')
+        tp_str   = tp.to_s.tr('.', '')
+        expect(s.state.strategy_id).to eq("23122026110530_impulse_VTBR_#{step_str}_#{tp_str}")
+      end
     end
   end
 

@@ -5,9 +5,15 @@ module Orchestration
     DEFAULT_MIN_PRICE_DIFF_PCT   = 0.35
     DEFAULT_COOLDOWN_SEC         = 900 # 15 минут паузы после закрытия всех стратегий в слоте
 
+    DEFAULT_ROUTES = {
+      'impulse' => Strategies::ReverseMartingaleStrategy,
+      'range'   => Strategies::ReverseMartingaleStrategy
+    }.freeze
+
     def initialize(
       channel:,
       active_strategies:,
+      routes: DEFAULT_ROUTES,
       max_total_strategies: DEFAULT_MAX_TOTAL_STRATEGIES,
       max_per_slot: DEFAULT_MAX_PER_SLOT,
       min_price_diff_pct: DEFAULT_MIN_PRICE_DIFF_PCT,
@@ -16,6 +22,7 @@ module Orchestration
     )
       @channel              = channel
       @active_strategies    = active_strategies
+      @routes               = routes.transform_keys(&:to_s)
       @max_total_strategies = max_total_strategies.to_i
       @max_per_slot         = max_per_slot.to_i
       @min_price_diff_pct   = min_price_diff_pct.to_f
@@ -121,10 +128,11 @@ module Orchestration
     end
 
     def launch_strategy(signal, slot_key, signal_price, now)
+      detector_name  = signal[:detector].to_s
+      strategy_class = signal[:strategy_class] || @routes.fetch(detector_name)
       options        = build_options(signal, now)
-      strategy_class = signal.fetch(:strategy_class)
 
-      Log.info "[ORCHESTRATOR] Запуск #{strategy_class} [#{options[:strategy_id]}] | Причина: #{signal[:reason]}" if defined?(Log)
+      Log.info "[ORCHESTRATOR] Сигнал #{detector_name} (#{signal[:instrument].ticker}) -> #{strategy_class} | Причина: #{signal[:reason]}" if defined?(Log)
 
       strategy = strategy_class.call(@channel, **options)
       @active_strategies << strategy
@@ -133,14 +141,16 @@ module Orchestration
     end
 
     def build_options(signal, now)
-      base_opts  = signal.fetch(:options).dup
       instrument = signal.fetch(:instrument)
-      step_str   = base_opts[:reverse_step_pct].to_s.tr('.', '')
-      tp_str     = base_opts[:take_profit_pct].to_s.tr('.', '')
+      extra_opts = (signal[:options] || {}).dup
 
-      base_opts[:strategy_id] ||= "#{now.strftime('%d%m%Y%H%M%S')}_#{signal[:detector]}_#{instrument.ticker}_#{step_str}_#{tp_str}"
-      base_opts[:instrument]  ||= instrument
-      base_opts
+      {
+        detector: signal[:detector].to_s,
+        instrument: instrument,
+        instrument_uid: instrument.uid,
+        initial_direction: signal[:direction] || extra_opts[:initial_direction],
+        started_at: now
+      }.compact.merge(extra_opts)
     end
   end
 end

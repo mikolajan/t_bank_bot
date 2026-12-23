@@ -48,6 +48,8 @@ module Orchestration
         @orchestrator.on_signal(signal) if signal
       rescue => e
         Log.error "[DETECTOR:#{detector_name}] Ошибка обработки цены для #{uid}: #{e.message}" if defined?(Log)
+      rescue => e
+        Log.error "[DETECTOR:#{detector_name}] Ошибка обработки цены для #{uid}: #{e.message}\n#{e.backtrace.first(3).join("\n")}" if defined?(Log)
       end
       alias on_new_price handle_new_price
       alias call handle_new_price
