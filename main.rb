@@ -54,41 +54,51 @@ begin
     orchestrator.register_existing(strategy)
   end
 
-  # 4. Загружаем инструменты и прогреваем историю цен минутными свечами
-  WATCHED_INSTRUMENTS =
-    %w[VTBR SBER ALRS RUAL]
-      .map { |i| ENV.fetch("#{i}_INSTRUMENT_UID") }.compact
-      .map { |uid| Services::InstrumentSetup.call(instruments_service, instrument_uid: uid).instrument }
-      .freeze
+  # 4. Загружаем инструменты с индивидуальными параметрами импульса и прогреваем историю цен
+  IMPULSE_CONFIG = [
+    { ticker: 'RUAL', threshold_pct: 0.35, window_sec: 900 },
+    { ticker: 'ALRS', threshold_pct: 0.35, window_sec: 600 },
+    { ticker: 'VTBR', threshold_pct: 0.45, window_sec: 600 },
+    { ticker: 'SBER', threshold_pct: 0.45, window_sec: 600 }
+  ].freeze
+
+  WATCHED_INSTRUMENTS = IMPULSE_CONFIG.map do |cfg|
+    uid = ENV.fetch("#{cfg[:ticker]}_INSTRUMENT_UID")
+    Services::InstrumentSetup.call(instruments_service, instrument_uid: uid).instrument
+  end.freeze
 
   Orchestration::PriceHistory.warmup(instruments: WATCHED_INSTRUMENTS, market_data_service: market_data_service)
   Orchestration::PriceHistory.start(WATCHED_INSTRUMENTS, channel: channel)
-  
-  # 5. Запускаем боевой детектор импульса и наблюдатели (Imp и Range)
-  ACTIVE_DETECTORS = [
+
+  # 5. Запускаем боевые детекторы импульса (1 детектор = 1 инструмент) и наблюдатели
+  impulse_detectors = IMPULSE_CONFIG.zip(WATCHED_INSTRUMENTS).map do |cfg, instrument|
     Orchestration::Detectors::Impulse.new(
       orchestrator: orchestrator,
       channel: channel,
-      instruments: WATCHED_INSTRUMENTS,
-      threshold_pct: 0.25,
-      window_sec: 600
-    ).start,
+      instrument: instrument,
+      threshold_pct: cfg[:threshold_pct],
+      window_sec: cfg[:window_sec]
+    ).start
+  end
 
-    # 2. Наблюдатель матрицы импульсов (0.25%/10м, 0.35%/10м, 0.45%/10м, 0.35%/15м -> log/impulses_YYYY-MM-DD.jsonl)
+  imp_watchers = WATCHED_INSTRUMENTS.map do |instrument|
     Orchestration::Detectors::Imp.new(
       orchestrator: orchestrator,
       channel: channel,
-      instruments: WATCHED_INSTRUMENTS
-    ).start,
+      instrument: instrument
+    ).start
+  end
 
-    # 3. Наблюдатель горизонтальных каналов (log/channels_YYYY-MM-DD.jsonl)
+  range_watchers = WATCHED_INSTRUMENTS.map do |instrument|
     Orchestration::Detectors::Range.new(
       orchestrator: orchestrator,
       channel: channel,
-      instruments: WATCHED_INSTRUMENTS,
+      instrument: instrument,
       shadow_only: true
     ).start
-  ].freeze
+  end
+
+  ACTIVE_DETECTORS = (impulse_detectors + imp_watchers + range_watchers).freeze
 
   # 6. Ожидаем завершения сессии: после 16:15 МСК и закрытия всех активных стратегий бот завершается сам
   schedule = Strategies::ReverseMartingale::Schedule.new

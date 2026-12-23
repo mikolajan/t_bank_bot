@@ -51,7 +51,7 @@ RSpec.describe 'Orchestration and broker wiring integration' do
       detector = Orchestration::Detectors::Impulse.new(
         orchestrator: orchestrator,
         channel: channel,
-        instruments: [instrument],
+        instrument: instrument,
         threshold_pct: 0.25,
         window_sec: 600
       ).start

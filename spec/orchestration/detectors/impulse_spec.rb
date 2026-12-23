@@ -9,7 +9,7 @@ RSpec.describe Orchestration::Detectors::Impulse do
   subject(:detector) do
     described_class.new(
       orchestrator: orchestrator,
-      instruments: [instrument],
+      instrument: instrument,
       threshold_pct: 0.25,
       window_sec: 600
     )

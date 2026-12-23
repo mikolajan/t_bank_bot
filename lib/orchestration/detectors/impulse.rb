@@ -1,15 +1,19 @@
 module Orchestration
   module Detectors
     class Impulse < Base
+      DEFAULT_THRESHOLD_PCT = 0.3
+      DEFAULT_WINDOW_SEC    = 600
+
       def initialize(
         orchestrator:,
-        instruments:,
+        instrument:,
         channel: nil,
-        threshold_pct: 0.25,
-        window_sec: 600
+        threshold_pct: DEFAULT_THRESHOLD_PCT,
+        window_sec: DEFAULT_WINDOW_SEC
       )
-        super(orchestrator: orchestrator, instruments: instruments, channel: channel)
-        @threshold_ratio = threshold_pct.to_f / 100.0
+        super(orchestrator: orchestrator, instrument: instrument, channel: channel)
+        @threshold_pct   = threshold_pct.to_f
+        @threshold_ratio = @threshold_pct / 100.0
         @window_sec      = window_sec.to_i
       end
 
@@ -38,7 +42,13 @@ module Orchestration
           instrument: instrument,
           direction: direction,
           price: price,
-          reason: format('Импульс %+.2f%% за %d мин (%s)', change * 100, @window_sec / 60, instrument.ticker)
+          reason: format(
+            'Импульс %+.2f%% за %d мин (%s, порог %.2f%%)',
+            change * 100,
+            @window_sec / 60,
+            instrument.ticker,
+            @threshold_pct
+          )
         }
       end
     end

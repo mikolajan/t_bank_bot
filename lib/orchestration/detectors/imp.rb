@@ -15,7 +15,7 @@ module Orchestration
 
       def initialize(
         orchestrator:,
-        instruments:,
+        instrument:,
         channel: nil,
         profiles: DEFAULT_PROFILES,
         reverse_step_pct: 0.42..0.55,
@@ -23,7 +23,7 @@ module Orchestration
         max_reversals: 2,
         cooldown_sec: 1200
       )
-        super(orchestrator: orchestrator, instruments: instruments, channel: channel)
+        super(orchestrator: orchestrator, instrument: instrument, channel: channel)
         @profiles         = profiles
         @reverse_step_pct = reverse_step_pct
         @take_profit_pct  = take_profit_pct

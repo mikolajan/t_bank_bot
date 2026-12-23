@@ -8,7 +8,7 @@ module Orchestration
 
       def initialize(
         orchestrator:,
-        instruments:,
+        instrument:,
         channel: nil,
         lookback_bars: 25,
         min_economic_pct: 0.45,
@@ -18,7 +18,7 @@ module Orchestration
         cooldown_sec: 1800,
         shadow_only: true
       )
-        super(orchestrator: orchestrator, instruments: instruments, channel: channel)
+        super(orchestrator: orchestrator, instrument: instrument, channel: channel)
         @lookback_bars    = lookback_bars.to_i
         @min_economic_pct = min_economic_pct.to_f
         @max_drift_ratio  = max_drift_ratio.to_f
