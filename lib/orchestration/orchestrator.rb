@@ -7,7 +7,7 @@ module Orchestration
 
     DEFAULT_ROUTES = {
       'impulse' => Strategies::ReverseMartingaleStrategy,
-      'range'   => Strategies::ReverseMartingaleStrategy
+      'channel' => Strategies::ReverseMartingaleStrategy
     }.freeze
 
     def initialize(
@@ -30,7 +30,18 @@ module Orchestration
       @schedule             = schedule
       @lock                 = Mutex.new
       @slots                = Hash.new { |h, k| h[k] = [] } # { [detector, uid] => [{ strategy:, entry_price: }, ...] }
+      @detectors            = {} # { [detector_name, uid] => detector }
       @last_finished_at     = {}
+    end
+
+    def register_detector(detector)
+      return unless detector&.instrument
+
+      @lock.synchronize do
+        slot_key = [detector.detector_name.to_s, detector.instrument.uid.to_s]
+        @detectors[slot_key] = detector
+        sync_detector_state!(slot_key, Time.now)
+      end
     end
 
     def on_signal(signal, now = Time.now)
@@ -69,11 +80,11 @@ module Orchestration
         uid      = state&.options&.dig(:instrument_uid)
         price    = state&.entry_price
 
-        # Регистрируем в @slots только стратегии детекторов (формат: ДДММГГГГЧЧММСС_детектор_...)
         if det_name && uid
           slot_key = [det_name.to_s, uid.to_s]
           already_registered = @slots[slot_key].any? { |item| item[:strategy] == strategy }
           @slots[slot_key] << { strategy: strategy, entry_price: price } unless already_registered
+          sync_detector_state!(slot_key, Time.now)
         end
       end
     end
@@ -97,13 +108,31 @@ module Orchestration
     def cleanup_finished_strategies!(now)
       @active_strategies.reject!(&:stopped?)
 
-      @slots.each do |slot_key, entries|
+      all_keys = (@slots.keys + @detectors.keys).uniq
+      all_keys.each do |slot_key|
+        entries     = @slots[slot_key]
         before_size = entries.size
         entries.reject! { |item| item[:strategy].stopped? }
 
         if before_size.positive? && entries.empty?
           @last_finished_at[slot_key] = now
         end
+
+        sync_detector_state!(slot_key, now)
+      end
+    end
+
+    def sync_detector_state!(slot_key, now)
+      detector = @detectors[slot_key]
+      return unless detector
+
+      entries = @slots[slot_key]
+      if entries.size >= @max_per_slot
+        detector.disable!('слот занят активной сделкой')
+      elsif entries.empty? && in_cooldown?(slot_key, now)
+        detector.disable!('кулдаун после закрытия сделки', until_time: @last_finished_at[slot_key] + @cooldown_sec)
+      else
+        detector.enable!
       end
     end
 
@@ -137,6 +166,7 @@ module Orchestration
       strategy = strategy_class.call(@channel, **options)
       @active_strategies << strategy
       @slots[slot_key] << { strategy: strategy, entry_price: signal_price }
+      sync_detector_state!(slot_key, now)
       strategy
     end
 

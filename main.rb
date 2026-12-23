@@ -56,10 +56,10 @@ begin
 
   # 4. Загружаем инструменты с индивидуальными параметрами импульса и прогреваем историю цен
   IMPULSE_CONFIG = [
-    { ticker: 'RUAL', threshold_pct: 0.35, window_sec: 900 },
-    { ticker: 'ALRS', threshold_pct: 0.35, window_sec: 600 },
-    { ticker: 'VTBR', threshold_pct: 0.45, window_sec: 600 },
-    { ticker: 'SBER', threshold_pct: 0.45, window_sec: 600 }
+    { ticker: 'RUAL', threshold_pct: 0.30, window_sec: 600 },
+    { ticker: 'VTBR', threshold_pct: 0.40, window_sec: 600 },
+    { ticker: 'ALRS', threshold_pct: 0.30, window_sec: 600 },
+    { ticker: 'SBER', threshold_pct: 0.40, window_sec: 600 }
   ].freeze
 
   WATCHED_INSTRUMENTS = IMPULSE_CONFIG.map do |cfg|
@@ -90,7 +90,7 @@ begin
   end
 
   range_watchers = WATCHED_INSTRUMENTS.map do |instrument|
-    Orchestration::Detectors::Range.new(
+    Orchestration::Detectors::Channel.new(
       orchestrator: orchestrator,
       channel: channel,
       instrument: instrument,

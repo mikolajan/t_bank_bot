@@ -53,7 +53,7 @@ INSTRUMENTS = [
 
 Orchestration::PriceHistory.reset!
 orchestrator_stub = Object.new
-range_detector    = InMemoryRange.new(orchestrator: orchestrator_stub, instruments: INSTRUMENTS, shadow_only: true)
+all_results       = []
 
 INSTRUMENTS.each do |inst|
   csv_path = File.expand_path("../tmp/candles_1m_#{inst.ticker}_30d.csv", __dir__)
@@ -62,8 +62,9 @@ INSTRUMENTS.each do |inst|
     exit 1
   end
 
-  current_day = nil
-  last_time   = nil
+  range_detector = InMemoryRange.new(orchestrator: orchestrator_stub, instrument: inst, shadow_only: true)
+  current_day    = nil
+  last_time      = nil
 
   CSV.foreach(csv_path, headers: true) do |row|
     bar_time = Time.iso8601(row['time'])
@@ -71,9 +72,7 @@ INSTRUMENTS.each do |inst|
     day_str  = msk.strftime('%Y-%m-%d')
 
     if day_str != current_day
-      if current_day && last_time
-        range_detector.flush_eod!(last_time)
-      end
+      range_detector.flush_eod!(last_time) if current_day && last_time
       current_day = day_str
       Orchestration::PriceHistory.reset!(inst.uid)
     end
@@ -93,6 +92,7 @@ INSTRUMENTS.each do |inst|
   end
 
   range_detector.flush_eod!(last_time) if last_time
+  all_results.concat(range_detector.results)
 end
 
 puts "\n=== ДЕТЕКТОР ГОРИЗОНТАЛЬНЫХ КАНАЛОВ (Detectors::Range) НА 1-МИНУТНЫХ СВЕЧАХ ЗА 30 ДНЕЙ ==="
@@ -102,7 +102,7 @@ puts format(
 )
 puts '-' * 90
 
-range_detector.results.group_by { |r| r[:ticker] }.sort.each do |ticker, list|
+all_results.group_by { |r| r[:ticker] }.sort.each do |ticker, list|
   bounces   = list.count { |r| r[:outcome] == 'bounce' }
   breakouts = list.count { |r| r[:outcome] == 'breakout' }
   expired   = list.count { |r| r[:outcome] == 'expired' }

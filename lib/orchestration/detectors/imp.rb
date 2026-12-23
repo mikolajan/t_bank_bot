@@ -4,13 +4,13 @@ require 'fileutils'
 module Orchestration
   module Detectors
     class Imp < Base
-      MSK_OFFSET = 3 * 3600
-
       DEFAULT_PROFILES = [
         { threshold_pct: 0.25, window_sec: 600 },
         { threshold_pct: 0.35, window_sec: 600 },
+        { threshold_pct: 0.40, window_sec: 600 },
         { threshold_pct: 0.45, window_sec: 600 },
-        { threshold_pct: 0.35, window_sec: 900 }
+        { threshold_pct: 0.35, window_sec: 900 },
+        { threshold_pct: 0.40, window_sec: 900 }
       ].freeze
 
       def initialize(
@@ -44,7 +44,7 @@ module Orchestration
       def evaluate(instrument, price, now)
         update_tracked_impulses(instrument.uid, price, now)
 
-        msk  = now.getutc + MSK_OFFSET
+        msk  = now.getlocal('+03:00')
         mins = msk.hour * 60 + msk.min
         return nil if mins < (10 * 60 + 20) || mins >= (16 * 60 + 15)
 
@@ -110,7 +110,7 @@ module Orchestration
       end
 
       def track_impulse(instrument:, price:, now:, direction:, threshold_pct:, window_sec:, actual_change_pct:, step_pct:, tp_pct:)
-        msk        = now.getutc + MSK_OFFSET
+        msk        = now.getlocal('+03:00')
         window_min = window_sec / 60
 
         record = {
@@ -142,7 +142,7 @@ module Orchestration
       end
 
       def update_tracked_impulses(uid, price, now)
-        msk     = now.getutc + MSK_OFFSET
+        msk     = now.getlocal('+03:00')
         day_str = msk.strftime('%Y-%m-%d')
         mins    = msk.hour * 60 + msk.min
         eod     = mins >= (18 * 60 + 35)
@@ -204,7 +204,7 @@ module Orchestration
       end
 
       def finalize_impulse(imp, exit_price, now, outcome)
-        msk         = now.getutc + MSK_OFFSET
+        msk         = now.getlocal('+03:00')
         detected_ts = Time.iso8601(imp[:detected_at])
         sign        = imp[:current_sign]
         open_pct    = sign * ((exit_price - imp[:current_entry]) / imp[:current_entry]) * 100.0
